@@ -6,9 +6,16 @@
 
 #define KERNEL_CS 0x08
 #define KERNEL_DS 0x10
-#define USER_DS   0x1B
-#define USER_CS   0x23
-#define TSS_SEL   0x28
+/* Linux's x86-64 layout: 32-bit code 0x23, data 0x2b, 64-bit code 0x33 (Wine's WoW64 hard-codes them). */
+#define USER32_CS 0x23
+#define USER_DS   0x2B
+#define USER_CS   0x33
+#define TSS_SEL   0x38
+#define TLS_ENTRIES   3                 /* set_thread_area: GDT slots 12..14 */
+#define TLS_FIRST     12
+#define TLS_SEL(i)    ((((i) + TLS_FIRST) << 3) | 3)
+
+void cpu_set_tls(const u64 desc[TLS_ENTRIES]);
 
 /* Register frame built by isr_common in entry.S (lowest address first). */
 struct trap_frame {
@@ -27,8 +34,7 @@ struct user_start {
 void cpu_init(void);
 bool cpu_nx_enabled(void);
 
-long user_enter(const struct user_start *s);
-void user_exit_resume(long status) MOS_NORETURN;
+void cpu_set_rsp0(u64 top);             /* TSS: kernel stack for ring-3 interrupts */
 
 void trap_handler(struct trap_frame *tf);
 
