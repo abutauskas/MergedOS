@@ -1198,8 +1198,8 @@ static long console_out(struct task *t, u64 ubuf, u64 len)
 			tee_len += n;
 			tee_buf[tee_len] = '\0';
 		}
-		if (t->out_len < sizeof(t->out)) {
-			size_t keep = MOS_MIN(n, sizeof(t->out) - t->out_len);
+		if (t->out && t->out_len < TASK_CAPTURE_MAX) {
+			size_t keep = MOS_MIN(n, TASK_CAPTURE_MAX - t->out_len);
 
 			memcpy(t->out + t->out_len, chunk, keep);
 			t->out_len += (u32)keep;
@@ -1725,22 +1725,35 @@ long vfs_memfd_create(struct task *t, const char *name, u32 flags)
 static long dir_next(struct file *f, char *name, size_t cap, u32 *mode, u64 *ino)
 {
 	if (f->type == F_RAMFS) {
-		struct rnode *e = ramfs_entry(f->node, f->pos);
+		struct rnode *e;
 
 		if (!f->node->dir)
 			return -MERR_NOTDIR;
+		if (f->dvalid && f->dpos == f->pos && f->dgen == f->node->gen)
+			e = f->dcur;
+		else
+			e = ramfs_entry(f->node, f->pos);
 		if (!e)
 			return 0;
 		mos_strlcpy(name, e->name, cap);
 		*mode = e->dir ? S_IFDIR : e->symlink ? S_IFLNK : S_IFREG;
 		*ino = e->ino;
 		f->pos++;
+		f->dcur = e->next;
+		f->dpos = f->pos;
+		f->dgen = f->node->gen;
+		f->dvalid = true;
 		return 1;
 	}
 	if (f->type == F_RODIR) {
 		size_t cursor = 0, plen = strlen(f->path);
 		struct tar_entry e;
 		u64 index = 0;
+
+		if (f->dvalid && f->dpos == f->pos) {   /* continue where the last call stopped */
+			cursor = f->tcur;
+			index = f->pos;
+		}
 
 		while (initrd_next(&cursor, &e) > 0) {
 			const char *rel = e.name, *slash;
@@ -1757,6 +1770,9 @@ static long dir_next(struct file *f, char *name, size_t cap, u32 *mode, u64 *ino
 			*mode = (slash || e.type == '5') ? S_IFDIR : S_IFREG;
 			*ino = 1000 + index;
 			f->pos++;
+			f->tcur = cursor;
+			f->dpos = f->pos;
+			f->dvalid = true;
 			return 1;
 		}
 		return 0;

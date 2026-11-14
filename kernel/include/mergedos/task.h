@@ -88,9 +88,20 @@ struct task {
 	struct sigact sig[TASK_NSIG + 1];
 	u64 sigpending;                 /* bit (sig - 1)                           */
 
-	char out[TASK_CAPTURE_MAX];     /* head of stdout, kept for self-tests     */
+	char *out;                      /* head of stdout, only for task_exec() runs (TASK_CAPTURE_MAX) */
 	u32 out_len;
 	struct task *next;              /* all processes                           */
+};
+
+/* What `ps` keeps of a finished run (no output capture). */
+struct exec_summary {
+	int pid;
+	char name[TASK_NAME_MAX];
+	enum bin_format format;
+	enum abi_personality personality;
+	int exit_code;
+	u32 pages;
+	u64 syscalls;
 };
 
 /* Result of one run, kept for `ps` / `tasklist` after the task is gone. */
@@ -188,7 +199,7 @@ void task_user_fault(struct trap_frame *tf, u64 fault_addr);
 
 /* History ring for the shell. Returns the number of valid records copied. */
 #define TASK_HISTORY_MAX 16
-u32 task_history(struct exec_report *out, u32 max);
+u32 task_history(struct exec_summary *out, u32 max);
 
 const char *trap_name(unsigned vector);
 

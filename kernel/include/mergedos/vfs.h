@@ -74,6 +74,11 @@ struct file {
 	bool pipe_write;
 	const struct fops *ops;         /* F_OPS */
 	void *priv;                     /* owned by the ops */
+	struct rnode *dcur;             /* F_RAMFS directory: next entry, valid while ... */
+	u64 dpos;                       /* ... pos == dpos and the directory generation is dgen */
+	u32 dgen;
+	size_t tcur;                    /* F_RODIR: archive cursor after entry dpos-1 */
+	bool dvalid;
 };
 
 /* stat results, in the shape the Linux layer needs. */

@@ -14,7 +14,9 @@
 #define RAMFS_FILE_MAX (64ULL << 20)
 
 struct rnode {
-	char name[RAMFS_NAME_MAX];
+	char *name;                     /* exact-length, owned (root: "") */
+	u16 namelen;
+	u32 gen;                        /* directories: bumped when children come or go */
 	bool dir;
 	bool unlinked;                  /* gone from its directory, still open */
 	bool symlink;                   /* data holds the link target */

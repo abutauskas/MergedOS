@@ -13,6 +13,7 @@ struct rnode *ramfs_new_root(void)
 	struct rnode *r = mos_zalloc(sizeof(*r));
 
 	if (r) {
+		r->name = "";
 		r->dir = true;
 		r->ino = next_ino++;
 	}
@@ -61,6 +62,8 @@ static void data_free(u8 *p, u64 cap)
 
 static void free_node(struct rnode *n)
 {
+	if (n->namelen)
+		mos_free(n->name);
 	data_free(n->data, n->cap);
 	mos_free(n);
 }
@@ -81,7 +84,7 @@ void ramfs_destroy(struct rnode *root)
 static struct rnode *find_child(const struct rnode *dir, const char *name, size_t len)
 {
 	for (struct rnode *c = dir->child; c; c = c->next)
-		if (strlen(c->name) == len && !memcmp(c->name, name, len))
+		if (c->namelen == len && !memcmp(c->name, name, len))
 			return c;
 	return NULL;
 }
@@ -172,7 +175,14 @@ int ramfs_create(struct rnode *root, const char *path, bool dir, bool excl, stru
 	n = mos_zalloc(sizeof(*n));
 	if (!n)
 		return -MERR_NOMEM;
+	n->name = mos_zalloc(len + 1);
+	if (!n->name) {
+		mos_free(n);
+		return -MERR_NOMEM;
+	}
 	memcpy(n->name, leaf, len);
+	n->namelen = (u16)len;
+	parent->gen++;
 	n->dir = dir;
 	n->mode = dir ? 0755 : 0644;
 	n->ino = next_ino++;
@@ -191,6 +201,7 @@ static void detach(struct rnode *n)
 		pp = &(*pp)->next;
 	*pp = n->next;
 	n->next = NULL;
+	n->parent->gen++;
 }
 
 int ramfs_unlink(struct rnode *root, const char *path, bool dir)
@@ -218,6 +229,7 @@ int ramfs_unlink(struct rnode *root, const char *path, bool dir)
 int ramfs_rename(struct rnode *root, const char *from, const char *to)
 {
 	struct rnode *n, *parent, *old, *a;
+	char *nm;
 	const char *leaf;
 	size_t len;
 	int rc = ramfs_lookup(root, from, &n);
@@ -247,9 +259,16 @@ int ramfs_rename(struct rnode *root, const char *from, const char *to)
 		else
 			free_node(old);
 	}
+	nm = mos_zalloc(len + 1);
+	if (!nm)
+		return -MERR_NOMEM;
 	detach(n);
-	memset(n->name, 0, sizeof(n->name));
-	memcpy(n->name, leaf, len);
+	memcpy(nm, leaf, len);
+	if (n->namelen)
+		mos_free(n->name);
+	n->name = nm;
+	n->namelen = (u16)len;
+	parent->gen++;
 	n->parent = parent;
 	n->next = parent->child;
 	parent->child = n;

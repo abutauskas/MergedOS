@@ -248,7 +248,7 @@ static int cmd_cat(const char *arg)
 
 static int cmd_ps(void)
 {
-	static struct exec_report hist[TASK_HISTORY_MAX];
+	static struct exec_summary hist[TASK_HISTORY_MAX];
 	u32 n = task_history(hist, TASK_HISTORY_MAX);
 
 	sched_print();

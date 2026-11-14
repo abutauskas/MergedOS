@@ -26,7 +26,7 @@ static struct task *procs;
 static int next_pid = 1;
 static bool cleanup_pending;
 
-static struct exec_report history[TASK_HISTORY_MAX];
+static struct exec_summary history[TASK_HISTORY_MAX];
 static u32 history_count;
 
 struct task *task_current(void)
@@ -100,6 +100,7 @@ void task_free(struct task *t)
 		*pp = t->next;
 	fd_close_all(t);
 	release_mm(t);
+	kfree(t->out);
 	kfree(t);
 }
 
@@ -479,10 +480,14 @@ static void record(const struct task *t, struct exec_report *rep)
 	rep->pages = t->pages;
 	rep->syscalls = t->abi.stats.calls;
 	rep->unknown_syscalls = t->abi.stats.unknown;
-	memcpy(rep->out, t->out, sizeof(rep->out));
+	if (t->out)
+		memcpy(rep->out, t->out, sizeof(rep->out));
 	rep->out_len = t->out_len;
 
-	history[history_count % TASK_HISTORY_MAX] = *rep;
+	history[history_count % TASK_HISTORY_MAX] = (struct exec_summary){
+		.format = rep->format, .personality = rep->personality, .exit_code = rep->exit_code,
+		.pages = rep->pages, .syscalls = rep->syscalls, .pid = rep->pid };
+	memcpy(history[history_count % TASK_HISTORY_MAX].name, rep->name, sizeof(rep->name));
 	history_count++;
 }
 
@@ -554,6 +559,7 @@ static int exec_run(const char *name, const void *image, size_t len,
 	t->fd[2] = file_get(con);
 	t->pgid = t->pid;
 	t->kernel_wait = true;
+	t->out = kzalloc(TASK_CAPTURE_MAX);
 
 	trap_frame_from_start(&tf, &start);
 	th = thread_create_user(t, &tf, NULL);
@@ -726,7 +732,7 @@ void task_user_tick(void)
 	task_exit_group(t, TASK_EXIT_TIMEOUT, 24);      /* SIGXCPU */
 }
 
-u32 task_history(struct exec_report *out, u32 max)
+u32 task_history(struct exec_summary *out, u32 max)
 {
 	u32 n = history_count < TASK_HISTORY_MAX ? history_count : TASK_HISTORY_MAX;
 	u32 first = history_count - n;

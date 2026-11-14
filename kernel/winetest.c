@@ -11,6 +11,7 @@
 #include <mergedos/boot.h>
 #include <mergedos/task.h>
 #include <mergedos/vfs.h>
+#include <mergedos/sched.h>
 
 extern const char *lx_trace_name;
 extern int lx_trace_pid;
@@ -68,10 +69,16 @@ int wine_boot_check(void)
 
 		if (i == 1)
 			ok = true;      /* prefix creation: only its effect matters */
+		struct pmm_stats st;
+
+		pmm_get_stats(&st);
 		kprintf("[wine] %-10s %-12s %llu syscalls (%llu unknown), %u pages, exit %d  %s\n",
 			runs[i].argv[0], runs[i].argv[1], (unsigned long long)rep.syscalls,
 			(unsigned long long)rep.unknown_syscalls, rep.pages, rc ? rc : rep.exit_code,
 			ok ? "OK" : "FAILED");
+		kprintf("[wine]   RAM in use %llu MiB, peak %llu MiB, %llu ticks\n",
+			(unsigned long long)(st.usable_frames - st.free_frames) >> 8,
+			(unsigned long long)st.peak_used_frames >> 8, (unsigned long long)time_ticks());
 		if (!ok)
 			kprintf("[wine]   output: %s\n", rep.out);
 		failures += !ok;
