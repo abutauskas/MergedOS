@@ -294,7 +294,7 @@ LXFN(x_memfd_create)
 LXFN(x_mmap)
 {
 	u32 prot = ((A(2) & 1) ? VMM_R : 0) | ((A(2) & 2) ? VMM_W : 0) | ((A(2) & 4) ? VMM_X : 0);
-	u32 flags = (u32)A(3) & (MSYS_MAP_SHARED | MSYS_MAP_PRIVATE | MSYS_MAP_FIXED | MSYS_MAP_ANON |
+	u32 flags = (u32)A(3) & (MSYS_MAP_SHARED | MSYS_MAP_PRIVATE | MSYS_MAP_FIXED | MSYS_MAP_ANON | MSYS_MAP_32BIT |
 				 MSYS_MAP_FIXED_NOREPLACE);
 
 	return msys_mmap(TASK, A(0), A(1), prot, flags, (int)A(4), A(5));

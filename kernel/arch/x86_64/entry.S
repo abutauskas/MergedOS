@@ -18,8 +18,8 @@
 
 #define KERNEL_CS 0x08
 #define KERNEL_DS 0x10
-#define USER_DS   0x1B          /* 0x18 | RPL 3 */
-#define USER_CS   0x23          /* 0x20 | RPL 3 */
+#define USER_DS   0x2B          /* 0x28 | RPL 3 */
+#define USER_CS   0x33          /* 0x30 | RPL 3 */
 
 /* Layout must match struct syscall_frame / struct trap_frame (abi.h, cpu.h). */
 .macro PUSH_GPRS
@@ -127,6 +127,10 @@ ISR_NOERR 28
 ISR_ERR   29
 ISR_ERR   30
 ISR_NOERR 31
+
+/* int $0x80: the i386 system-call gate (DPL 3), used by WoW64 code for set_thread_area. */
+ISR_NOERR 128
+	.globl  isr_stub_128
 
 /* Hardware interrupts: PIC lines 0..15 arrive as vectors 32..47. */
 .irp vec, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47

@@ -239,7 +239,10 @@ static long clone_thread(struct task *t, u64 flags, u64 newsp, u64 ptid, u64 cti
 		return -MERR_AGAIN;
 	tid = task_new_pid();
 	th->tid = tid;
+	sched_segs_inherit(th, self);
 	th->fs_base = (flags & MSYS_CLONE_SETTLS) ? tls : self->fs_base;
+	if (flags & MSYS_CLONE_SETTLS)
+		th->fs = 0;
 	th->gs_base = self->gs_base;
 	th->sigmask = self->sigmask;
 	th->clear_tid = (flags & MSYS_CLONE_CHILD_CLEARTID) ? ctid : 0;
@@ -311,7 +314,10 @@ long msys_clone(struct task *t, u64 flags, u64 newsp, u64 ptid, u64 ctid, u64 tl
 		return -MERR_AGAIN;
 	}
 	th->tid = pid;
+	sched_segs_inherit(th, self);
 	th->fs_base = (flags & MSYS_CLONE_SETTLS) ? tls : self->fs_base;
+	if (flags & MSYS_CLONE_SETTLS)
+		th->fs = 0;
 	th->gs_base = self->gs_base;
 	th->sigmask = self->sigmask;
 	th->clear_tid = (flags & MSYS_CLONE_CHILD_CLEARTID) ? ctid : 0;
@@ -437,8 +443,8 @@ long msys_execve(struct task *t, u64 upath, u64 uargv, u64 uenvp)
 	self->clear_tid = 0;
 	self->fs_base = 0;
 	self->gs_base = t->gs_base;
-	wrmsr(0xC0000100, 0);
-	wrmsr(0xC0000101, t->gs_base);
+	sched_segs_reset(self);
+	sched_segs_load(self);
 	fpu_init_state(KSTACK_FX(self));
 	fpu_restore(KSTACK_FX(self));
 	tf = KSTACK_IRET(self);
@@ -546,6 +552,16 @@ struct sig_cause {
 	u32 trapno, err;
 };
 
+/* cs | gs << 16 | fs << 32 | ss << 48, as Linux's sigcontext keeps them. */
+static u64 csgsfs(const struct trap_frame *tf)
+{
+	u16 fs, gs;
+
+	__asm__ volatile("mov %%fs,%0" : "=r"(fs));
+	__asm__ volatile("mov %%gs,%0" : "=r"(gs));
+	return (tf->cs & 0xFFFF) | (u64)gs << 16 | (u64)fs << 32 | (tf->ss & 0xFFFFULL) << 48;
+}
+
 static bool setup_frame(struct task *t, struct thread *th, struct trap_frame *tf, int sig,
 			const struct sigact *act, const struct sig_cause *why)
 {
@@ -566,7 +582,7 @@ static bool setup_frame(struct task *t, struct thread *th, struct trap_frame *tf
 	g[R12] = tf->r12; g[R13] = tf->r13; g[R14] = tf->r14; g[R15] = tf->r15;
 	g[RDI] = tf->rdi; g[RSI] = tf->rsi; g[RBP] = tf->rbp; g[RBX] = tf->rbx;
 	g[RDX] = tf->rdx; g[RAX] = tf->rax; g[RCX] = tf->rcx; g[RSP] = tf->rsp;
-	g[RIP] = tf->rip; g[EFL] = tf->rflags; g[CSGSFS] = USER_CS; g[OLDMASK] = th->sigmask;
+	g[RIP] = tf->rip; g[EFL] = tf->rflags; g[CSGSFS] = csgsfs(tf); g[OLDMASK] = th->sigmask;
 	if (why && why->fault) {
 		g[ERR] = why->err;
 		g[TRAPNO] = why->trapno;
@@ -587,6 +603,8 @@ static bool setup_frame(struct task *t, struct thread *th, struct trap_frame *tf
 	    uaccess_copy_out(t, sp, &act->restorer, 8))
 		return false;
 	tf->rip = act->handler;
+	tf->cs = USER_CS;                       /* handlers are 64-bit code, whatever was interrupted */
+	tf->ss = USER_DS;
 	tf->rsp = sp;
 	tf->rdi = (u64)sig;
 	tf->rsi = sip;
@@ -806,8 +824,16 @@ long msys_sigreturn(struct task *t)
 	tf->rdx = g[RDX]; tf->rax = g[RAX]; tf->rcx = g[RCX]; tf->rsp = g[RSP];
 	tf->rip = g[RIP];
 	tf->rflags = (g[EFL] & 0xCD5) | 0x202;
-	tf->cs = USER_CS;
+	tf->cs = (g[CSGSFS] & 0xFFFF) == USER32_CS ? USER32_CS : USER_CS;
 	tf->ss = USER_DS;
+	{
+		u16 fs = (u16)(g[CSGSFS] >> 32), gs = (u16)(g[CSGSFS] >> 16);
+
+		sched_segs_save(th);
+		th->fs = sched_sel_ok(fs) ? fs : 0;
+		th->gs = sched_sel_ok(gs) ? gs : 0;
+		sched_segs_load(th);
+	}
 	th->sigmask = mask & ~UNBLOCKABLE;
 	th->iret_pending = true;
 	return 0;

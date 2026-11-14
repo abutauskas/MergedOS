@@ -200,21 +200,28 @@ int umm_cover(struct task *t, u64 start, u64 end, u32 prot)
 }
 
 /* Highest free range of `len` bytes between TASK_MMAP_BASE and MMAP_TOP, or 0. */
-static u64 find_gap(const struct task *t, u64 len)
+/* Highest free range of `len` bytes between `lo` and `top`. */
+static u64 find_gap_in(const struct task *t, u64 len, u64 lo, u64 top)
 {
-	u64 hi = MMAP_TOP;
+	u64 hi = top;
 
 	for (u32 i = t->nvma; i-- > 0;) {
 		const struct vma *v = &t->vma[i];
 
 		if (v->start >= hi)
 			continue;
-		if (v->end <= hi && hi - v->end >= len && hi - len >= TASK_MMAP_BASE)
+		if (v->end <= hi && hi - v->end >= len && hi - len >= lo)
 			return hi - len;
 		hi = v->start;
 	}
-	return hi - TASK_MMAP_BASE >= len ? hi - len : 0;
+	return hi > lo && hi - lo >= len ? hi - len : 0;
 }
+
+static u64 find_gap(const struct task *t, u64 len)
+{
+	return find_gap_in(t, len, TASK_MMAP_BASE, MMAP_TOP);
+}
+
 
 /* ---- demand paging, copy-on-write ------------------------------------------------- */
 
@@ -384,7 +391,7 @@ long msys_mmap(struct task *t, u64 addr, u64 len, u32 prot, u32 flags, int fd, u
 		addr = ALIGN_DOWN(addr, PAGE_SIZE);
 		if (!addr || addr < USER_MIN || addr + len > USER_TOP || addr + len < addr ||
 		    !range_free(t, addr, addr + len))
-			addr = find_gap(t, len);
+			addr = (flags & MSYS_MAP_32BIT) ? find_gap_in(t, len, 0x10000, 1ULL << 32) : find_gap(t, len);
 		if (!addr)
 			goto nomem;
 	}

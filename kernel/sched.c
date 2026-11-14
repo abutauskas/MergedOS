@@ -2,6 +2,7 @@
 #include <mergedos/kernel.h>
 #include <mergedos/initrd.h>
 #include <mergedos/io.h>
+#include <mergedos/cpu.h>
 #include <mergedos/mm.h>
 #include <mergedos/sched.h>
 #include <mergedos/task.h>
@@ -52,6 +53,59 @@ void fpu_init_state(u8 *fx)
 	fx[25] = 0x1F;
 }
 
+void sched_segs_save(struct thread *t)
+{
+	u16 v;
+
+	__asm__ volatile("mov %%ds,%0" : "=r"(v));
+	t->ds = v;
+	__asm__ volatile("mov %%es,%0" : "=r"(v));
+	t->es = v;
+	__asm__ volatile("mov %%fs,%0" : "=r"(v));
+	t->fs = v;
+	__asm__ volatile("mov %%gs,%0" : "=r"(v));
+	t->gs = v;
+}
+
+bool sched_sel_ok(u16 sel)
+{
+	return sel == 0 || sel == USER_DS || (sel >= TLS_SEL(0) && sel <= TLS_SEL(TLS_ENTRIES - 1) &&
+					      (sel & 7) == 3);
+}
+
+/* A selector above 3 takes its base from the GDT; 0..3 leaves the base to the MSR. */
+void sched_segs_load(const struct thread *t)
+{
+	u16 ds = sched_sel_ok(t->ds) && t->ds ? t->ds : USER_DS, es = sched_sel_ok(t->es) && t->es ? t->es : USER_DS;
+
+	cpu_set_tls(t->tls);
+	__asm__ volatile("mov %0,%%ds" : : "r"(ds));
+	__asm__ volatile("mov %0,%%es" : : "r"(es));
+	__asm__ volatile("mov %0,%%fs" : : "r"(sched_sel_ok(t->fs) ? t->fs : (u16)0));
+	if (t->fs <= 3 || !sched_sel_ok(t->fs))
+		wrmsr(0xC0000100, t->fs_base);
+	__asm__ volatile("mov %0,%%gs" : : "r"(sched_sel_ok(t->gs) ? t->gs : (u16)0));
+	if (t->gs <= 3 || !sched_sel_ok(t->gs))
+		wrmsr(0xC0000101, t->gs_base);
+}
+
+void sched_segs_inherit(struct thread *child, struct thread *parent)
+{
+	sched_segs_save(parent);
+	memcpy(child->tls, parent->tls, sizeof(child->tls));
+	child->ds = parent->ds;
+	child->es = parent->es;
+	child->fs = parent->fs;
+	child->gs = parent->gs;
+}
+
+void sched_segs_reset(struct thread *t)
+{
+	memset(t->tls, 0, sizeof(t->tls));
+	t->ds = t->es = USER_DS;
+	t->fs = t->gs = 0;
+}
+
 /* Load what the next thread runs on: address space, TLS bases, ring-0 stack, FPU. */
 static void switch_mm(struct thread *next)
 {
@@ -61,8 +115,7 @@ static void switch_mm(struct thread *next)
 		vmm_switch(want);
 	if (!next->proc)
 		return;
-	wrmsr(0xC0000100, next->fs_base);
-	wrmsr(0xC0000101, next->gs_base);
+	sched_segs_load(next);
 	syscall_kernel_rsp = (u64)KSTACK_TOP(next);
 	cpu_set_rsp0((u64)KSTACK_TOP(next));
 	fpu_restore(KSTACK_FX(next));
@@ -113,8 +166,10 @@ static void schedule(void)
 	next->state = T_RUNNING;
 	if (next == prev)
 		return;
-	if (prev->proc && prev->state != T_DEAD)
+	if (prev->proc && prev->state != T_DEAD) {
 		fpu_save(KSTACK_FX(prev));
+		sched_segs_save(prev);
+	}
 	cur = next;
 	switch_mm(next);
 	switch_context(&prev->rsp, next->rsp);
@@ -206,8 +261,10 @@ struct thread *thread_create_user(struct task *proc, const struct trap_frame *re
 		u64 *sp = (u64 *)tf;
 
 		*tf = *regs;
-		tf->cs = USER_CS;
+		if (tf->cs != USER32_CS)
+			tf->cs = USER_CS;
 		tf->ss = USER_DS;
+		t->ds = t->es = USER_DS;
 		tf->rflags = (tf->rflags & 0xCD5) | 0x202;   /* user flags only, IF on */
 		*--sp = (u64)user_thread_start;
 		for (int r = 0; r < 6; r++)

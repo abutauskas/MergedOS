@@ -44,6 +44,8 @@ struct thread {
 	struct task *proc;
 	int tid;
 	u64 fs_base, gs_base;
+	u64 tls[3];                     /* GDT TLS descriptors (set_thread_area) */
+	u16 ds, es, fs, gs;             /* user segment selectors, saved while not running */
 	u64 clear_tid;                  /* CLONE_CHILD_CLEARTID / set_tid_address  */
 	u64 sigmask;
 	u64 tpending;                   /* signals sent to this thread (tgkill) */
@@ -87,6 +89,12 @@ void fpu_save(u8 *fx512);
 void fpu_restore(const u8 *fx512);
 void fpu_init_state(u8 *fx512);
 
+/* User segment state: selectors and the TLS descriptors they may name (WoW64, glibc low TCB). */
+void sched_segs_save(struct thread *t);         /* from the CPU, for the running thread */
+void sched_segs_load(const struct thread *t);   /* onto the CPU */
+void sched_segs_inherit(struct thread *child, struct thread *parent);
+void sched_segs_reset(struct thread *t);        /* execve */
+bool sched_sel_ok(u16 sel);                     /* a selector user code may load */
 u64  time_ticks(void);                  /* timer interrupts since boot */
 void sched_tick(void);                  /* from the timer interrupt, after EOI */
 int  sched_selftest(void);              /* tick rate, preemption, runaway-task kill */

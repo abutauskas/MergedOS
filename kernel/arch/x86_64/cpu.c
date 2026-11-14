@@ -42,19 +42,30 @@ struct idt_gate {
 extern void gdt_load(const struct desc_ptr *gdtr);
 extern void syscall_entry(void);
 extern const u64 isr_stub_table[48];
+extern void isr_stub_128(void);
 
 /*
  * Segment order is dictated by SYSCALL/SYSRET: STAR[47:32] selects kernel
  * CS (SS = +8) and STAR[63:48] selects the base for user SS (+8) / CS (+16).
  */
-static u64 gdt[7] = {
+static u64 gdt[16] = {
 	0,
 	0x00AF9A000000FFFFULL,  /* 0x08 kernel code (64-bit)   */
 	0x00CF92000000FFFFULL,  /* 0x10 kernel data            */
-	0x00CFF2000000FFFFULL,  /* 0x18 user data              */
-	0x00AFFA000000FFFFULL,  /* 0x20 user code (64-bit)     */
-	0, 0                    /* 0x28 TSS (16-byte system descriptor) */
+	0,                      /* 0x18 (Linux: unused 32-bit kernel segment) */
+	0x00CFFA000000FFFFULL,  /* 0x20 user code, 32-bit (compatibility mode) */
+	0x00CFF2000000FFFFULL,  /* 0x28 user data              */
+	0x00AFFA000000FFFFULL,  /* 0x30 user code (64-bit)     */
+	0, 0,                   /* 0x38 TSS (16-byte system descriptor) */
+	0, 0, 0,                /* 0x48.. unused               */
+	0, 0, 0                 /* 0x60.. per-thread TLS (set_thread_area) */
 };
+
+void cpu_set_tls(const u64 desc[TLS_ENTRIES])
+{
+	for (unsigned i = 0; i < TLS_ENTRIES; i++)
+		gdt[TLS_FIRST + i] = desc[i];
+}
 
 static struct tss64 tss;
 static struct idt_gate idt[256];
@@ -92,11 +103,11 @@ void cpu_init(void)
 	 * the scheduler sets tss.rsp[0] before any user thread runs. */
 	tss.iomap_base = sizeof(tss);
 
-	gdt[5] = (sizeof(tss) - 1)
+	gdt[7] = (sizeof(tss) - 1)
 	       | ((tss_base & 0xFFFFFFULL) << 16)
 	       | (0x89ULL << 40)                        /* present, 64-bit TSS (available) */
 	       | (((tss_base >> 24) & 0xFFULL) << 56);
-	gdt[6] = tss_base >> 32;
+	gdt[8] = tss_base >> 32;
 
 	gdtr.limit = sizeof(gdt) - 1;
 	gdtr.base = (u64)gdt;
@@ -105,6 +116,8 @@ void cpu_init(void)
 
 	for (unsigned v = 0; v < 48; v++)
 		idt_set_gate(v, isr_stub_table[v]);
+	idt_set_gate(0x80, (u64)isr_stub_128);
+	idt[0x80].type_attr = 0xEE;                     /* present, DPL 3, interrupt gate */
 	idtr.limit = sizeof(idt) - 1;
 	idtr.base = (u64)idt;
 	__asm__ volatile("lidt %0" : : "m"(idtr));
@@ -138,7 +151,7 @@ void cpu_init(void)
 		nx_enabled = true;
 	}
 	wrmsr(MSR_EFER, efer);
-	wrmsr(MSR_STAR, ((u64)(USER_DS - 8 - 3) << 48) | ((u64)KERNEL_CS << 32));
+	wrmsr(MSR_STAR, ((u64)(USER32_CS - 3) << 48) | ((u64)KERNEL_CS << 32));
 	wrmsr(MSR_LSTAR, (u64)syscall_entry);
 	wrmsr(MSR_SFMASK, 0x00040700);                  /* clear AC, DF, IF, TF on entry */
 }

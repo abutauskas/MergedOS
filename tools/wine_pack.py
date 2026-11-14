@@ -21,6 +21,7 @@ cmd plugplay winedevice explorer rundll32 regedit start winemenubuilder
 setupapi cfgmgr32 wineusb winebus mountmgr msi wtsapi32 userenv nsi netapi32 iphlpapi
 secur32 crypt32 wintrust dbghelp apphelp oleaut32 uxtheme wldap32 mpr oleacc
 authz mswsock dnsapi winspool""".split()
+I386_PE = "ntdll kernel32 kernelbase msvcrt ucrtbase user32 gdi32 advapi32 sechost rpcrt4 cmd conhost win32u imm32 version shlwapi rundll32 wineboot services start setupapi".split()
 UNIX = "ntdll win32u ws2_32 bcrypt mountmgr nsiproxy netapi32 secur32 crypt32 dnsapi".split()
 LIBS = ["libunwind.so.8", "liblzma.so.5", "libgcc_s.so.1"]
 
@@ -87,6 +88,41 @@ def main():
                 if dst not in tree and os.path.exists(path) and not dep.startswith("api-ms"):
                     add(dst, path, 0o644, True)
                     todo.append(dst)
+    # WoW64: the 32-bit PE half (libwine:i386), packed next to the 64-bit one. Needs a subset
+    # only: the closure of the 32-bit programs' imports (WINE_I386=all packs everything).
+    i386 = find(roots, "usr/lib/i386-linux-gnu/wine/i386-windows/ntdll.dll")
+    if i386 and not os.environ.get("WINE_NO_I386"):
+        idir = os.path.dirname(i386)
+        want = set(I386_PE)
+        if os.environ.get("WINE_I386") == "all":
+            want = {f for f in os.listdir(idir)}
+        done = {}
+        todo = []
+        for w in want:
+            for ext in ("", ".dll", ".exe", ".sys", ".drv"):
+                if "." in w and ext or ("." not in w and not ext):
+                    continue
+                if os.path.exists(os.path.join(idir, w + ext)):
+                    todo.append(w + ext)
+                    break
+        while todo:
+            cur = todo.pop()
+            if cur in done:
+                continue
+            path = os.path.join(idir, cur)
+            add(f"{wd}i386-windows/{cur}", path, 0o644, True)
+            done[cur] = 1
+            if not cur.endswith((".dll", ".exe", ".drv", ".sys")):
+                continue
+            dump = subprocess.run(["i686-w64-mingw32-objdump", "-x", path], capture_output=True, text=True).stdout
+            deps = [l.split(":", 1)[1].strip().lower() for l in dump.splitlines() if "DLL Name:" in l]
+            deps += [m + ".dll" for m in re.findall(r"__wine_delay_load_(\w+)", dump)]
+            for dep in deps:
+                if dep not in done and os.path.exists(os.path.join(idir, dep)) and not dep.startswith("api-ms"):
+                    todo.append(dep)
+        zi = find(roots, "usr/i686-w64-mingw32/lib/zlib1.dll")
+        if zi:
+            add(f"{wd}i386-windows/zlib1.dll", zi, 0o644)
     z = find(roots, "usr/x86_64-w64-mingw32/lib/zlib1.dll")   # user32 imports it (libz-mingw-w64)
     if z:
         add(f"{wd}x86_64-windows/zlib1.dll", z, 0o644)

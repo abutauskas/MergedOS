@@ -120,6 +120,7 @@ KERNEL_C := \
 	kernel/socket.c \
 	kernel/unix.c \
 	kernel/winetest.c \
+	kernel/ia32.c \
 	kernel/initrd.c \
 	kernel/monitor.c \
 	kernel/arch/x86_64/cpu.c \
@@ -400,6 +401,14 @@ $(BUILD)/guest/win_hello.exe: src/guest/win_hello.c
 		$(MINGW_CC) -O2 -s -Wall -o $@ $<; \
 	else echo "note: $(MINGW_CC) not found, bin/win_hello.exe left out"; : > $@; fi
 GUEST_BINS += $(BUILD)/guest/win_hello.exe
+# 32-bit PE for the Wine WoW64 check (the OS stays 64-bit; docs/WINE_STACK.md).
+MINGW32_CC ?= i686-w64-mingw32-gcc
+$(BUILD)/guest/win32_hello.exe: src/guest/win32_hello.c
+	@mkdir -p $(dir $@)
+	@if command -v $(MINGW32_CC) >/dev/null 2>&1; then \
+		$(MINGW32_CC) -O2 -s -Wall -static-libgcc -o $@ $<; \
+	else echo "note: $(MINGW32_CC) not found, bin/win32_hello.exe left out"; : > $@; fi
+GUEST_BINS += $(BUILD)/guest/win32_hello.exe
 
 # Optional real third-party Windows programs, e.g. Wine's x86_64-windows
 # builtins: `make WINE_EXE_DIR=.../wine/x86_64-windows` copies them, unmodified,
@@ -463,11 +472,12 @@ $(WINE_TAR): Makefile
 # `make wine` has fetched them. Module frames are not kernel footprint.
 USER_TAR := $(BUILD)/boot/user.tar
 
-$(USER_TAR): $(NTRT_BIN) FORCE | wine-optional
-	@rm -rf $(BUILD)/boot/stage && mkdir -p $(BUILD)/boot/stage/sys $(BUILD)/boot/stage/windows
+$(USER_TAR): $(NTRT_BIN) $(BUILD)/guest/win32_hello.exe FORCE | wine-optional
+	@rm -rf $(BUILD)/boot/stage && mkdir -p $(BUILD)/boot/stage/sys $(BUILD)/boot/stage/windows $(BUILD)/boot/stage/bin
 	@[ -d $(WINE_DIR)/stage/windows ] && cp -a $(WINE_DIR)/stage/windows/. $(BUILD)/boot/stage/windows/ || true
 	@cp $(NTRT_BIN) $(BUILD)/boot/stage/sys/ntrt.bin
-	@tar --format=ustar --owner=0 --group=0 -cf $@.tmp -C $(BUILD)/boot/stage sys windows
+	@[ -s $(BUILD)/guest/win32_hello.exe ] && cp $(BUILD)/guest/win32_hello.exe $(BUILD)/boot/stage/bin/ || true   # 32-bit PE for the WoW64 check (module: not footprint)
+	@tar --format=ustar --owner=0 --group=0 -cf $@.tmp -C $(BUILD)/boot/stage sys windows bin
 	@mv $@.tmp $@
 
 .PHONY: FORCE
@@ -576,6 +586,10 @@ $(WINE_LX_TAR): tools/wine_pack.py
 	@mkdir -p $(WINE_LX)/deb
 	@ls $(WINE_LX)/deb/wine64_*.deb >/dev/null 2>&1 || \
 		(cd $(WINE_LX)/deb && apt-get download wine64 libwine libz-mingw-w64 libunwind8 liblzma5 libgcc-s1 >/dev/null 2>&1)
+	@ls $(WINE_LX)/deb/libwine_*_i386.deb >/dev/null 2>&1 || { dpkg --print-foreign-architectures | grep -q i386 || \
+		{ dpkg --add-architecture i386 && apt-get update -qq >/dev/null 2>&1; }; \
+		(cd $(WINE_LX)/deb && apt-get download libwine:i386 >/dev/null 2>&1) || \
+		echo "note: libwine:i386 not available; the 32-bit (WoW64) checks will be skipped"; }
 	@for d in $(WINE_LX)/deb/*.deb; do n=$$(basename $$d .deb); \
 		[ -d $(WINE_LX)/x/$$n ] || { mkdir -p $(WINE_LX)/x/$$n && dpkg-deb -x $$d $(WINE_LX)/x/$$n; }; done
 	WINE_ALL=1 $(PYTHON) tools/wine_pack.py $@ $$(command -v $(WINE_STRIP) || echo cp) $(WINE_LX)/x/*

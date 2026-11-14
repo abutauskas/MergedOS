@@ -109,6 +109,8 @@ long msys_set_fs_base(struct task *t, u64 base)
 	if (base >= USER_TOP)
 		return -MERR_PERM;
 	thread_current()->fs_base = base;
+	thread_current()->fs = 0;               /* a base set this way replaces a TLS selector, as on Linux */
+	__asm__ volatile("mov %0,%%fs" : : "r"((u16)0));
 	wrmsr(0xC0000100, base);                /* IA32_FS_BASE */
 	return 0;
 }
@@ -119,6 +121,8 @@ long msys_set_gs_base(struct task *t, u64 base)
 	if (base >= USER_TOP)
 		return -MERR_PERM;
 	thread_current()->gs_base = base;
+	thread_current()->gs = 0;
+	__asm__ volatile("mov %0,%%gs" : : "r"((u16)0));
 	wrmsr(0xC0000101, base);                /* IA32_GS_BASE */
 	return 0;
 }

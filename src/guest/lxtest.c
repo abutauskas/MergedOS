@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <ucontext.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -87,6 +88,57 @@ static void test_protnone_signal(void)
 	CHECK(munmap(p, 1 << 20) == 0);
 	p = mmap(NULL, 1UL << 40, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 	CHECK(p != MAP_FAILED);
+}
+
+/*
+ * 32-bit code in long mode's compatibility submode (what Wine's WoW64 does): MAP_32BIT,
+ * a far return to selector 0x23, a fault inside it delivered as a signal whose context
+ * says cs == 0x23 and which resumes there, and a far jump back to the 64-bit code (0x33).
+ */
+static volatile unsigned got32cs;
+static void on_segv32(int sig, siginfo_t *si, void *ctx)
+{
+	ucontext_t *uc = ctx;
+
+	(void)sig; (void)si;
+	got32cs = (unsigned)(uc->uc_mcontext.gregs[REG_CSGSFS] & 0xFFFF);
+	uc->uc_mcontext.gregs[REG_RIP] += 6;            /* skip the faulting mov */
+}
+
+static void test_compat_mode(void)
+{
+	static const unsigned char code[] = {
+		0xb8, 0x2a, 0, 0, 0,            /* mov eax, 42           */
+		0x8b, 0x1d, 0, 0, 0, 0,         /* mov ebx, [0]  (faults) */
+		0xb9, 7, 0, 0, 0,               /* mov ecx, 7            */
+		0xea, 0, 0, 0, 0, 0x33, 0,      /* ljmp 0x33:<patched>   */
+	};
+	static char altstk[16384];
+	stack_t ss = { .ss_sp = altstk, .ss_size = sizeof(altstk) };
+	struct sigaction sa = { .sa_sigaction = on_segv32, .sa_flags = SA_SIGINFO | SA_ONSTACK };
+	unsigned char *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+				MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+	unsigned long ra, rc;
+
+	CHECK(p != MAP_FAILED && (unsigned long)p < (1UL << 32));
+	if (p == MAP_FAILED)
+		return;
+	memcpy(p, code, sizeof(code));
+	sigaltstack(&ss, NULL);
+	sigaction(SIGSEGV, &sa, NULL);
+	__asm__ volatile(
+		"movq %%rsp, %%r12\n\t"                /* RSP[63:32] does not survive an interrupt in 32-bit mode */
+		"movl $1f, %%eax\n\t"
+		"movl %%eax, 17(%[p])\n\t"
+		"pushq $0x23\n\t"
+		"pushq %[p]\n\t"
+		"lretq\n"
+		"1:\n\t"
+		"movq %%r12, %%rsp\n\t"
+		: "=&a"(ra), "=&c"(rc) : [p] "r"(p) : "rbx", "rdx", "r12", "memory", "cc");
+	CHECK(ra == 42 && rc == 7);
+	CHECK(got32cs == 0x23);
+	munmap(p, 4096);
 }
 
 static void test_cow_fork(void)
@@ -215,6 +267,7 @@ int main(void)
 	test_mmap_file();
 	test_image_like();
 	test_protnone_signal();
+	test_compat_mode();
 	test_cow_fork();
 	test_shared();
 	test_sockets();

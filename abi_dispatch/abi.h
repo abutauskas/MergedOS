@@ -172,6 +172,7 @@ long msys_mmap_anon(struct task *t, u64 len);           /* returns the address  
 #define MSYS_MAP_PRIVATE        0x02
 #define MSYS_MAP_FIXED          0x10
 #define MSYS_MAP_ANON           0x20
+#define MSYS_MAP_32BIT          0x40            /* below 4 GiB */
 #define MSYS_MAP_FIXED_NOREPLACE 0x100000
 long msys_mmap(struct task *t, u64 addr, u64 len, u32 prot, u32 flags, int fd, u64 offset);
 long msys_munmap(struct task *t, u64 addr, u64 len);

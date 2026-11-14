@@ -90,3 +90,46 @@ cpuinfo, the 32-bit (syswow64) side.
 - Results: 64 MiB footprint 876 -> 872 KiB (860 before the COW code); Wine run peak 606 -> 313 MiB
   (module frames are 220 of that, the run itself 386 -> 93 MiB), boots at
   384 MiB, so the self-test runs at 512 MiB; wineboot 83 s -> 56 s here.
+
+## 32-bit Windows programs: Wine's new WoW64 (the OS stays 64-bit)
+
+Chosen path: Wine 9.0's WoW64 mode, not the classic wine32. The Ubuntu `wine64`
+package already carries the 64-bit unix side with WoW64 support and
+`wow64.dll`/`wow64win.dll`/`wow64cpu.dll`; only the 32-bit PE half is missing
+from it, and `libwine:i386` (same version, same archive) has it in
+`i386-windows/` (we take only those PE files, never its i386 ELF side, and
+never run anything on the host). So no i386 glibc, no ia32 syscall table, no
+32-bit ELF loader are needed: 32-bit code runs natively in the CPU's
+compatibility submode and reaches the kernel only through Wine's 64-bit code.
+
+Spec (what the kernel provides):
+- GDT in Linux's layout: `0x23` 32-bit user code, `0x2b` user data, `0x33`
+  64-bit user code (STAR user base 0x20), TSS at `0x38`, three TLS slots
+  (GDT 12..14, selectors 0x63/0x6b/0x73). Wine's wow64cpu far-jumps/returns
+  between `0x23` and `0x33` itself.
+- `int $0x80` (DPL 3 gate): i386 `set_thread_area` / `get_thread_area` (Wine
+  keeps glibc's low TCB and the 32-bit TEB in GDT TLS entries). Anything else
+  is logged and answered with ENOSYS.
+- Per-thread user segment state: ds/es/fs/gs selectors and the three TLS
+  descriptors are saved/loaded on every switch (selector > 3: base from the
+  GDT, else from the MSR), inherited by clone/fork, reset by execve;
+  `arch_prctl(SET_FS/SET_GS)` zeroes the selector like Linux.
+- Signals: ucontext `CSGSFS` holds the real cs/gs/fs/ss (an exception in
+  32-bit code reports cs = 0x23), handlers always start in 64-bit code (cs
+  0x33, ss 0x2b), `rt_sigreturn` restores cs/fs/gs and can resume in 32-bit mode.
+- `MAP_32BIT`: an unhinted mapping placed below 4 GiB (hinted ones already were).
+
+Delivery: `make wine-linux` also fetches `libwine:i386` (enables the i386 dpkg
+architecture if needed; skipped with a note when unavailable) and packs the
+closure of the 32-bit programs' imports into `i386-windows/` of the Wine
+module (+42 MB). `wineboot` then creates `syswow64` with the 32-bit fake DLLs.
+
+Checks: `bin/lxtest` runs 32-bit machine code (far return to 0x23, a fault in
+it delivered as a signal with cs 0x23, resumed, far jump back to 0x33); the
+Wine boot self-test runs `src/guest/win32_hello.exe` (built with
+`i686-w64-mingw32-gcc`; prints pointer size 4 and 6*7=42) and Wine's own
+32-bit `syswow64\cmd.exe /c echo hi32`.
+
+Not done: `modify_ldt`, 32-bit ELF processes, `sysenter`/`syscall` from 32-bit
+code (Wine never issues them), Wine's `wineboot` still needs `zlib1.dll`
+copied into `syswow64` by the test (not in wine.inf's list).

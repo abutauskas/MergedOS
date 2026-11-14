@@ -45,10 +45,16 @@ static void irq_dispatch(struct trap_frame *tf)
 		task_signal_deliver(tf);        /* e.g. SIGINT for a program that never calls in */
 }
 
+void ia32_syscall(struct trap_frame *tf);        /* kernel/ia32.c */
+
 void trap_handler(struct trap_frame *tf)
 {
 	u64 cr2;
 
+	if (tf->vector == 0x80) {
+		ia32_syscall(tf);
+		return;
+	}
 	if (tf->vector >= 32) {
 		irq_dispatch(tf);
 		return;
