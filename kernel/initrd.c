@@ -208,6 +208,21 @@ int initrd_next(size_t *cursor, struct tar_entry *e)
 	}
 }
 
+int initrd_match(const u8 *head, size_t hlen, u64 minsize, size_t *cursor, const u8 **data, u64 *size)
+{
+	if (!ftab)
+		return -MERR_NOENT;
+	for (size_t i = *cursor; i <= tmask; i++)
+		if (ftab[i].hash && ftab[i].size >= minsize && !memcmp(ftab[i].data, head, hlen)) {
+			*cursor = i + 1;
+			*data = ftab[i].data;
+			*size = ftab[i].size;
+			return 0;
+		}
+	*cursor = tmask + 1;
+	return -MERR_NOENT;
+}
+
 bool initrd_is_dir(const char *path)
 {
 	struct tar_entry e;

@@ -342,6 +342,9 @@ long msys_mmap(struct task *t, u64 addr, u64 len, u32 prot, u32 flags, int fd, u
 		f = fd_file(t, fd);
 		if (!f)
 			return -MERR_BADF;
+		if ((flags & MSYS_MAP_SHARED) && f->type == F_RAMFS && f->node->ro &&
+		    ramfs_unshare(f->node))
+			return -MERR_NOMEM;
 		avail = vfs_mmap_source(t, fd, offset, &src, &imm);
 		if (avail < 0)
 			return avail;

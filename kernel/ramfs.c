@@ -7,6 +7,7 @@
 #include <mergedos/ramfs.h>
 
 static u64 next_ino = 1;
+static int reserve(struct rnode *n, u64 size);
 
 struct rnode *ramfs_new_root(void)
 {
@@ -275,6 +276,27 @@ int ramfs_rename(struct rnode *root, const char *from, const char *to)
 	return 0;
 }
 
+int ramfs_unshare(struct rnode *n)
+{
+	const u8 *ro = n->ro;
+	u64 size = n->size;
+	int rc;
+
+	if (!ro)
+		return 0;
+	n->ro = NULL;
+	n->size = 0;
+	rc = reserve(n, size ? size : 1);
+	if (rc) {
+		n->ro = ro;
+		n->size = size;
+		return rc;
+	}
+	memcpy(n->data, ro, (size_t)size);
+	n->size = size;
+	return 0;
+}
+
 long ramfs_read(const struct rnode *n, u64 pos, void *buf, u64 len)
 {
 	if (n->dir)
@@ -283,7 +305,7 @@ long ramfs_read(const struct rnode *n, u64 pos, void *buf, u64 len)
 		return 0;
 	if (len > n->size - pos)
 		len = n->size - pos;
-	memcpy(buf, n->data + pos, (size_t)len);
+	memcpy(buf, ramfs_bytes(n) + pos, (size_t)len);
 	return (long)len;
 }
 
@@ -317,6 +339,9 @@ long ramfs_write(struct rnode *n, u64 pos, const void *buf, u64 len)
 		return -MERR_ISDIR;
 	if (pos + len < pos)
 		return -MERR_RANGE;
+	rc = ramfs_unshare(n);
+	if (rc)
+		return rc;
 	rc = reserve(n, pos + len);
 	if (rc)
 		return rc;
@@ -334,7 +359,12 @@ int ramfs_truncate(struct rnode *n, u64 size)
 
 	if (n->dir)
 		return -MERR_ISDIR;
+	if (size == 0)
+		n->ro = NULL;
 	if (size > n->size) {
+		rc = ramfs_unshare(n);
+		if (rc)
+			return rc;
 		rc = reserve(n, size);
 		if (rc)
 			return rc;
@@ -348,6 +378,8 @@ int ramfs_pin(struct rnode *n, u64 size)
 {
 	if (n->dir)
 		return -MERR_ISDIR;
+	if (ramfs_unshare(n))
+		return -MERR_NOMEM;
 	if (n->cap >= 4096 && size <= n->cap)
 		return 0;
 	return reserve(n, size < 4096 ? 4096 : size);

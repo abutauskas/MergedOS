@@ -43,7 +43,7 @@ for mem in "$@"; do
 	# Wine's stack (a big module) is attached, with a long timeout, to the large-memory run only.
 	mod=""; t=$TIMEOUT
 	[ -n "$mods" ] && mod="-initrd $mods"
-	if [ "$mem" -ge 1024 ] && [ -n "$wine_mods" ]; then mod="-initrd $wine_mods"; t=${WINE_TIMEOUT:-1200}; fi
+	if [ "$mem" -ge 256 ] && [ -n "$wine_mods" ]; then mod="-initrd $wine_mods"; t=${WINE_TIMEOUT:-1200}; fi
 	timeout "$t" "$QEMU" -m "$mem" -no-reboot -display none -serial stdio \
 		-netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
 		-device isa-debug-exit,iobase=0xf4,iosize=0x04 \

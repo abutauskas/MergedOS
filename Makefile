@@ -524,7 +524,7 @@ test-boot: $(KERNEL_ELF32) $(USER_TAR) $(SYSROOT)
 	QEMU=$(QEMU) QEMU_MEM=$(QEMU_MEM) BOOT_MODULE=$(USER_TAR) SYSROOT=$(SYSROOT) tools/boot-test.sh $(KERNEL_ELF32)
 	@if [ -f $(WINE_LX_TAR) ] || $(MAKE) -s wine-linux >/dev/null 2>&1; then \
 		QEMU=$(QEMU) BOOT_MODULE=$(USER_TAR) SYSROOT=$(SYSROOT) WINE_MODULE=$(WINE_LX_TAR) \
-			tools/boot-test.sh $(KERNEL_ELF32) 1536; \
+			tools/boot-test.sh $(KERNEL_ELF32) 512; \
 	else echo "boot-test: Wine module not available (make wine-linux failed): Wine run skipped"; fi
 
 # Install onto an emulated dual-boot IDE disk; prove existing partitions are untouched.

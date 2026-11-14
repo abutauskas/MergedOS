@@ -245,8 +245,8 @@ long vfs_mmap_source(struct task *t, int fd, u64 offset, const u8 **data, bool *
 	if (f->type == F_RAMFS && !f->node->dir) {
 		if (offset > f->node->size)
 			return -MERR_INVAL;
-		*data = f->node->data + offset;
-		*immutable = false;
+		*data = ramfs_bytes(f->node) + offset;
+		*immutable = f->node->ro != NULL;
 		return (long)(f->node->size - offset);
 	}
 	return -MERR_NODEV;
@@ -972,7 +972,7 @@ int vfs_image(const char *path, const u8 **data, size_t *size)
 	case L_RAMFS:
 		if (l.node->dir)
 			return -MERR_ISDIR;
-		*data = l.node->data;
+		*data = ramfs_bytes(l.node);
 		*size = (size_t)l.node->size;
 		return 0;
 	case L_NONE:
@@ -1220,7 +1220,7 @@ static long file_pread(struct task *t, struct file *f, u64 ubuf, u64 len, u64 po
 		data = f->data;
 		size = f->size;
 	} else if (f->type == F_RAMFS && !f->node->dir) {
-		data = f->node->data;
+		data = ramfs_bytes(f->node);
 		size = f->node->size;
 	} else {
 		return f->type == F_RAMFS || f->type == F_RODIR ? -MERR_ISDIR : -MERR_SPIPE;
@@ -1267,11 +1267,73 @@ long msys_pread(struct task *t, int fd, u64 ubuf, u64 len, u64 offset)
 	return file_pread(t, f, ubuf, len, offset);
 }
 
+/*
+ * Copy-on-write over archive files: Wine's prefix setup copies every DLL out
+ * of the read-only boot module. A write that matches the bytes of a module
+ * file (verified, chunk by chunk) is not stored: the node just references the
+ * module's bytes. The first write that differs gives the node its own copy.
+ */
+#define COW_MIN  4096
+#define COW_HEAD 512
+
+static bool user_matches(struct task *t, const u8 *ref, u64 ubuf, u64 len)
+{
+	u8 buf[512];
+
+	for (u64 o = 0; o < len; o += sizeof(buf)) {
+		size_t n = (size_t)MOS_MIN((u64)sizeof(buf), len - o);
+
+		if (uaccess_copy_in(t, buf, ubuf + o, n) || memcmp(buf, ref + o, n))
+			return false;
+	}
+	return true;
+}
+
+/* Returns len when the write was absorbed, 0 when the caller must store it. */
+static long cow_write(struct task *t, struct rnode *n, u64 pos, u64 ubuf, u64 len)
+{
+	if (n->ro) {
+		if (pos == n->size && pos + len <= n->rosize && user_matches(t, n->ro + pos, ubuf, len)) {
+			n->size = pos + len;
+			n->mtime = n->ctime = msys_clock_ns();
+			return (long)len;
+		}
+		return 0;
+	}
+	if (pos == 0 && n->size == 0 && !n->data && !n->symlink && !n->dir && !n->sock) {
+		u8 head[COW_HEAD];
+		const u8 *d;
+		u64 sz;
+		size_t cur = 0;
+
+		if (uaccess_copy_in(t, head, ubuf, COW_HEAD))
+			return 0;
+		while (!initrd_match(head, COW_HEAD, len, &cur, &d, &sz))
+			if (user_matches(t, d, ubuf, len)) {
+				n->ro = d;
+				n->rosize = sz;
+				n->size = len;
+				n->mtime = n->ctime = msys_clock_ns();
+				return (long)len;
+			}
+	}
+	return 0;
+}
+
 static long ramfs_put(struct task *t, struct rnode *n, u64 pos, u64 ubuf, u64 len)
 {
 	/* Grow the buffer, then copy straight from user memory into it. */
 	u64 old = n->size;
-	long rc = ramfs_truncate(n, MOS_MAX(n->size, pos + len));
+	long rc;
+
+	if (len >= COW_MIN) {
+		rc = cow_write(t, n, pos, ubuf, len);
+		if (rc)
+			return rc;
+	}
+	rc = ramfs_unshare(n);
+	if (!rc)
+		rc = ramfs_truncate(n, MOS_MAX(n->size, pos + len));
 
 	if (rc)
 		return rc;

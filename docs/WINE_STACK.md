@@ -41,7 +41,7 @@ other projects. MergedOS's own ntdll (`src/ntrt`) stays for the console tests.
 
 Goal: `wine64 cmd.exe /c echo hi` with `wineserver64` as a separate process,
 run from the boot self-test (`kernel/winetest.c`, needs the Wine module and
-400 MiB of RAM; `qemu -append "winetest [lxtrace] [nowine]"` runs it alone).
+384 MiB of RAM; `qemu -append "winetest [lxtrace] [nowine]"` runs it alone).
 
 Done and covered by `bin/lxtest` (src/guest/lxtest.c, in the boot self-test):
 copy-on-write fork, VMA memory manager (mprotect splits, PROT_NONE, mremap,
@@ -52,7 +52,7 @@ sigaltstack, faults as signals, SA_RESTART, tgkill, rt_sigtimedwait, cwd,
 dirfds, symlinks, /dev and /proc/self files, 1024 descriptors.
 
 Result: `wine64 cmd.exe /c echo hi` runs and prints `hi` in the boot self-test
-(1536 MiB run; counted as a real pass when the module is present). Sequence:
+(512 MiB run; counted as a real pass when the module is present). Sequence:
 `wine64 --version`, `wine64 wineboot --init` (creates the prefix: `wineserver64`
 as a separate process, `services.exe`, `rundll32` running wine.inf), a copy of
 `zlib1.dll` into the prefix's system32 (user32 imports it; wine.inf does not
@@ -72,3 +72,21 @@ execs and every syscall of wine64 / wineserver. Wine's children get /dev/null
 on fds 0-1; `vfs_console_tee()` collects all console output for the check.
 Not done: timerfd, robust-list handling, a real /proc beyond maps/meminfo/
 cpuinfo, the 32-bit (syswow64) side.
+
+## Optimisation round (measured on the boot self-test, 64 MiB footprint / Wine run)
+
+- Archive index: one 64-bit path hash per regular file and directory built at
+  `initrd_init`; open/stat/readlink no longer walk every tar (they were 76% of
+  wineboot's CPU). Directory cursors in `struct file` make `getdents` linear
+  (ramfs and archive directories).
+- ramfs: exact-length names, `namelen` for lookups; the 1 KiB output capture
+  buffer exists only for `task_exec` runs; `ps` history keeps no output.
+- Copy-on-write ramfs files: a write of 4 KiB or more at offset 0 into an
+  empty file that byte-for-byte equals the start of an archive file (module)
+  file is not stored; the node references the module's bytes (`rnode.ro`).
+  Appends that keep matching extend the reference. Reads, exec and private
+  mmap use the module pages directly (immutable demand-paged VMA); any other
+  write, truncate-up or shared mmap calls `ramfs_unshare` (full copy).
+- Results: 64 MiB footprint 876 -> 872 KiB (860 before the COW code); Wine run peak 606 -> 313 MiB
+  (module frames are 220 of that, the run itself 386 -> 93 MiB), boots at
+  384 MiB, so the self-test runs at 512 MiB; wineboot 83 s -> 56 s here.

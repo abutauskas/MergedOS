@@ -28,7 +28,17 @@ struct rnode {
 	struct rnode *parent, *child, *next;
 	u8 *data;
 	u64 size, cap;
+	const u8 *ro;                   /* copy-on-write: content is ro[0..size) until the first write */
+	u64 rosize;                     /* valid bytes at ro (the archive file's whole size) */
 };
+
+/* The file's bytes, wherever they live. */
+static inline const u8 *ramfs_bytes(const struct rnode *n)
+{
+	return n->ro ? n->ro : n->data;
+}
+/* Give a read-only-backed file its own copy. 0 or -MERR_NOMEM. */
+int ramfs_unshare(struct rnode *n);
 
 struct rnode *ramfs_new_root(void);
 void ramfs_destroy(struct rnode *root);         /* the whole tree; host tests */

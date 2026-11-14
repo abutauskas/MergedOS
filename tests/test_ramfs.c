@@ -45,6 +45,25 @@ static void test_tree(void)
 	CHECK_EQ(ramfs_read(a, 0, buf, 1), -MERR_ISDIR);
 	CHECK_EQ(ramfs_write(b, ~0ULL - 1, "xy", 2), -MERR_RANGE);
 
+	/* Copy-on-write over read-only bytes: reads see them, the first write copies. */
+	{
+		static const u8 ro[8] = "ABCDEFG";
+		struct rnode *c;
+
+		CHECK_EQ(ramfs_create(root, "dir/cow", false, false, &c), 0);
+		c->ro = ro;
+		c->rosize = 8;
+		c->size = 8;
+		CHECK_EQ(ramfs_read(c, 2, buf, 3), 3);
+		CHECK(!memcmp(buf, "CDE", 3));
+		CHECK_EQ(ramfs_write(c, 1, "xy", 2), 2);
+		CHECK(c->ro == NULL && c->data != ro);
+		CHECK_EQ(ramfs_read(c, 0, buf, 8), 8);
+		CHECK(!memcmp(buf, "AxyDEFG", 8));
+		CHECK(!memcmp(ro, "ABCDEFG", 8));
+		CHECK_EQ(ramfs_unlink(root, "dir/cow", false), 0);
+	}
+
 	/* Directory listing. */
 	CHECK_EQ(ramfs_create(root, "dir/g", false, false, &n), 0);
 	CHECK(ramfs_entry(a, 0) && ramfs_entry(a, 1) && !ramfs_entry(a, 2));
