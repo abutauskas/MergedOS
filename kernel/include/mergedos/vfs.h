@@ -59,6 +59,7 @@ struct fops {
 	void (*release)(struct file *f);
 	long (*ioctl)(struct task *t, struct file *f, u32 cmd, u64 arg);
 	u32  mode;                                      /* S_IF* type bits for fstat */
+	u32  rdev;                                      /* character devices: st_rdev */
 };
 
 struct file {

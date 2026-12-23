@@ -21,8 +21,17 @@
 #include <mergedos/socket.h>
 
 #define PATH_MAX_LEN 256
+/* Linux device numbers (major << 8 | minor). Programs tell devices apart by
+ * them: Wine turns its debug output off when stderr is the same as /dev/null. */
+#define DEV_NULL    0x103
+#define DEV_ZERO    0x105
+#define DEV_URANDOM 0x109
+#define DEV_CONSOLE 0x501
 #define S_ISDIR_MODE(m) (((m) & S_IFMT) == S_IFDIR)
-#define MSYS_IO_MAX  (1u << 20)
+#define MSYS_IO_MAX  (1u << 20)         /* one transfer to or from a stream or a device */
+/* Files transfer everything asked for, up to Linux's limit: Wine reads a PE
+ * section with a single pread and takes what is missing for zeros. */
+#define MSYS_FILE_IO_MAX 0x7FFFF000u
 
 static struct {
 	const char *prefix;
@@ -431,9 +440,11 @@ static long random_read(struct task *t, struct file *f, u64 ubuf, u64 len)
 	return msys_getrandom(t, ubuf, len);
 }
 
-static const struct fops null_ops = { .read = null_read, .write = null_write, .mode = S_IFCHR | 0666 };
-static const struct fops zero_ops = { .read = zero_read, .write = null_write, .mode = S_IFCHR | 0666 };
-static const struct fops random_ops = { .read = random_read, .write = null_write, .mode = S_IFCHR | 0666 };
+static const struct fops null_ops = { .read = null_read, .write = null_write, .mode = S_IFCHR | 0666, .rdev = DEV_NULL };
+static const struct fops zero_ops = { .read = zero_read, .write = null_write, .mode = S_IFCHR | 0666,
+				      .rdev = DEV_ZERO };
+static const struct fops random_ops = { .read = random_read, .write = null_write, .mode = S_IFCHR | 0666,
+					.rdev = DEV_URANDOM };
 static const struct fops vdir_ops = { .mode = S_IFDIR | 0555 };
 
 static long vfs_open_virtual(struct task *t, int id, const char *canon, u32 flags, struct file **out)
@@ -769,6 +780,8 @@ static void kstat_loc(const char *canon, const struct loc *l, struct kstat *st)
 			   virt_is_link(l->vid) ? S_IFLNK | 0777 :
 			   (l->vid == V_NULL || l->vid == V_ZERO || l->vid == V_URANDOM || l->vid == V_TTY) ?
 			   S_IFCHR | 0666 : S_IFREG | 0444;
+		st->rdev = l->vid == V_NULL ? DEV_NULL : l->vid == V_ZERO ? DEV_ZERO :
+			   l->vid == V_URANDOM ? DEV_URANDOM : l->vid == V_TTY ? DEV_CONSOLE : 0;
 		break;
 	}
 }
@@ -802,6 +815,7 @@ void vfs_fstat(const struct file *f, struct kstat *st)
 	case F_CONSOLE:
 		st->mode = S_IFCHR | 0620;
 		st->dev = 2;
+		st->rdev = DEV_CONSOLE;
 		break;
 	case F_PIPE:
 		st->mode = S_IFIFO | 0600;
@@ -832,6 +846,7 @@ void vfs_fstat(const struct file *f, struct kstat *st)
 	default:
 		st->mode = f->ops->mode;
 		st->dev = 4;
+		st->rdev = f->ops->rdev;
 		if (S_ISDIR_MODE(st->mode))
 			st->nlink = 2;
 		break;
@@ -1288,8 +1303,10 @@ long msys_read(struct task *t, int fd, u64 ubuf, u64 len)
 
 	if (!f || (f->flags & VFS_O_ACCMODE) == VFS_O_WRONLY || (f->flags & VFS_O_PATH))
 		return -MERR_BADF;
-	if (len > MSYS_IO_MAX)
+	if (len > MSYS_IO_MAX && f->type != F_RAMFS && f->type != F_ROFILE)
 		len = MSYS_IO_MAX;
+	if (len > MSYS_FILE_IO_MAX)
+		len = MSYS_FILE_IO_MAX;
 	switch (f->type) {
 	case F_CONSOLE:
 		return stdin_read(t, ubuf, len);
@@ -1312,8 +1329,8 @@ long msys_pread(struct task *t, int fd, u64 ubuf, u64 len, u64 offset)
 
 	if (!f || (f->flags & VFS_O_ACCMODE) == VFS_O_WRONLY)
 		return -MERR_BADF;
-	if (len > MSYS_IO_MAX)
-		len = MSYS_IO_MAX;
+	if (len > MSYS_FILE_IO_MAX)
+		len = MSYS_FILE_IO_MAX;
 	return file_pread(t, f, ubuf, len, offset);
 }
 
@@ -1402,8 +1419,10 @@ long msys_write(struct task *t, int fd, u64 ubuf, u64 len)
 
 	if (!f || (f->flags & VFS_O_ACCMODE) == 0 || (f->flags & VFS_O_PATH))
 		return -MERR_BADF;
-	if (len > MSYS_IO_MAX)
+	if (len > MSYS_IO_MAX && f->type != F_RAMFS)
 		len = MSYS_IO_MAX;
+	if (len > MSYS_FILE_IO_MAX)
+		len = MSYS_FILE_IO_MAX;
 	switch (f->type) {
 	case F_CONSOLE:
 		return console_out(t, ubuf, len);
@@ -1430,8 +1449,8 @@ long vfs_pwrite(struct task *t, struct file *f, u64 ubuf, u64 len, u64 off)
 {
 	if (f->type != F_RAMFS || f->node->dir || (f->flags & VFS_O_ACCMODE) == 0)
 		return f->type == F_RAMFS ? -MERR_BADF : -MERR_SPIPE;
-	if (len > MSYS_IO_MAX)
-		len = MSYS_IO_MAX;
+	if (len > MSYS_FILE_IO_MAX)
+		len = MSYS_FILE_IO_MAX;
 	return ramfs_put(t, f->node, off, ubuf, len);
 }
 
