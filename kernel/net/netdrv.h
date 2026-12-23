@@ -18,6 +18,7 @@ extern bool net_present;
 
 void net_init(void);                            /* probe, start netd, begin DHCP */
 void net_start_poller(void);                    /* bring the NIC up on first use, start netd */
+void net_start_async(void);                     /* the same, without waiting for DHCP */
 void net_enter(void);                           /* refresh the stack's clock; call with irqs off */
 u64  net_ms(void);
 int  net_selftest(void);                        /* DHCP lease, ping, DNS, guest HTTP fetch */

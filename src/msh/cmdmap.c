@@ -42,6 +42,8 @@ static const struct msh_cmd commands[] = {
 	  false, { N("mergedfence"), N("fence") } },
 	{ MSH_WINE, "wine", "run a Windows program on Wine, in a window: wine [program.exe]", false,
 	  { N("wine") } },
+	{ MSH_BROWSER, "browser", "open the web browser: browser [address]", false,
+	  { N("browser"), N("web") } },
 	{ MSH_SHUTDOWN, "poweroff", "power the machine off", false,
 	  { P("poweroff"), P("halt"), P("exit"), C("shutdown"), PS("Stop-Computer") } },
 

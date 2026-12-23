@@ -148,7 +148,7 @@ static void netd_start(void)
 }
 
 /* Bring the adapter up (rings, buffers, netd, DHCP) the first time it is needed. */
-static void nic_bringup(void)
+static void nic_bringup(bool wait)
 {
 	if (nic_up || !nic_kind)
 		return;
@@ -169,14 +169,21 @@ static void nic_bringup(void)
 	kprintf("[net] %s up, mac %02x:%02x:%02x:%02x:%02x:%02x, polled; DHCP started\n", nic->name,
 		nic->mac[0], nic->mac[1], nic->mac[2], nic->mac[3], nic->mac[4], nic->mac[5]);
 	/* A program that opens a socket expects a configured network: wait for the lease. */
-	for (int t = 0; t < 500 && net_stack.dhcp_state != DHCP_BOUND; t++)
+	for (int t = 0; wait && t < 500 && net_stack.dhcp_state != DHCP_BOUND; t++)
 		thread_sleep_ms(10);
 }
 
 void net_start_poller(void)
 {
-	nic_bringup();
+	nic_bringup(true);
 	netd_start();                           /* TCP timers run on loopback too */
+}
+
+/* For callers that must not sleep on DHCP: they watch net_stack.ip themselves. */
+void net_start_async(void)
+{
+	nic_bringup(false);
+	netd_start();
 }
 
 void net_shutdown(void)
@@ -306,7 +313,7 @@ static int net_selftest_run(void)
 		kprintf("[net] self-test skipped: no adapter\n");
 		return 0;
 	}
-	nic_bringup();
+	nic_bringup(true);
 	if (!wait_for(is_bound, 8000)) {
 		kprintf("[net] DHCP: no lease within 8 s (no DHCP server on this network?)\n");
 		return 0;                       /* an adapter on an unconnected network is not a failure */

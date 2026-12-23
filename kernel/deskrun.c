@@ -32,6 +32,7 @@
 #include "filetype/filetype.h"
 #include "mergedfence/fence.h"
 #include "src/msh/msh.h"
+#include "deskweb.h"
 
 static struct desktop desk;
 static bool running, term_muted;
@@ -420,6 +421,8 @@ static const char *host_app_title(void *ctx, int win)
 	const struct app_win *a = app_by_id(win);
 
 	(void)ctx;
+	if (deskweb_owns(&desk, win))
+		return deskweb_title();
 	return a && a->title[0] ? a->title : NULL;
 }
 
@@ -430,6 +433,10 @@ static void host_app_paint(void *ctx, int win, struct desk_rect content, struct 
 	int w = clip.w, h = clip.h;
 
 	(void)ctx;
+	if (deskweb_owns(&desk, win)) {
+		deskweb_paint(content);
+		return;
+	}
 	if (!a || !a->px) {
 		gfx_fill(clip.x, clip.y, clip.w, clip.h, 0);
 		return;
@@ -788,9 +795,75 @@ static bool app_key(int c)
 {
 	const struct app_win *a = app_by_id(desktop_top(&desk));
 
+	if (c != 3 && deskweb_owns(&desk, desktop_top(&desk)))
+		return deskweb_key(c);
 	if (!a || c == 3)                       /* Ctrl-C still reaches the shell job */
 		return false;
 	app_event(MWM_EV_KEY, a->handle, 0, 0, (u32)c, 1);
+	return true;
+}
+
+/* ---- the browser window (kernel/deskweb.c) ---------------------------------------- */
+
+static char wreq_addr[BR_URL_MAX];
+static volatile u32 wreq_seq;
+
+/* Desktop thread only. */
+static void web_open(const char *address)
+{
+	const struct desk_window *w;
+	bool opened;
+
+	if (!deskweb_start(desk.scale)) {
+		trace2("browser: ", "out of memory");
+		return;
+	}
+	w = desktop_window(&desk, desktop_launch(&desk, DESK_WIN_BROWSER, &opened));
+	if (!w) {
+		trace2("no free window slot for ", "browser");
+		deskweb_close();
+		return;
+	}
+	deskweb_attach(w->id, desktop_content_rect(&desk, w), address);
+	if (opened) {
+		const struct desk_rect t = desktop_title_rect(&desk, w);
+		char where[48];
+
+		ksnprintf(where, sizeof(where), "browser title %d %d", t.x + t.w / 2, t.y + t.h / 2);
+		trace2("window ", where);
+	}
+	flush();
+}
+
+static void web_service(void)
+{
+	static u32 seq;
+	const struct desk_window *w = desktop_find_kind(&desk, DESK_WIN_BROWSER);
+
+	if (__atomic_load_n(&wreq_seq, __ATOMIC_ACQUIRE) != seq) {
+		char addr[BR_URL_MAX];
+
+		seq = __atomic_load_n(&wreq_seq, __ATOMIC_ACQUIRE);
+		mos_strlcpy(addr, wreq_addr, sizeof(addr));
+		web_open(addr[0] ? addr : NULL);
+		w = desktop_find_kind(&desk, DESK_WIN_BROWSER);
+	}
+	if (!w) {
+		deskweb_close();
+		return;
+	}
+	if (deskweb_service() && desktop_visible(w)) {
+		desktop_paint(&desk, w->frame, &host);
+		gfx_cursor_refresh();
+	}
+}
+
+bool desktop_browse(const char *address)
+{
+	if (!running)
+		return false;
+	mos_strlcpy(wreq_addr, address ? address : "", sizeof(wreq_addr));
+	__atomic_add_fetch(&wreq_seq, 1, __ATOMIC_RELEASE);
 	return true;
 }
 
@@ -802,6 +875,17 @@ static void launcher(enum desk_action a)
 	const char *cmd = desktop_command(a);
 
 	trace2("launcher: ", desktop_action_name(a));
+	if (kind == DESK_WIN_BROWSER) {
+		const struct desk_window *w = desktop_find_kind(&desk, kind);
+
+		if (desk.tiled && w && w->id == desktop_top(&desk)) {
+			(void)desktop_close(&desk, w->id);
+			deskweb_close();
+		} else {
+			web_open(NULL);
+		}
+		return;
+	}
 	if (kind != DESK_WIN_NONE) {
 		const struct desk_window *w = desktop_find_kind(&desk, kind);
 		bool opened;
@@ -957,6 +1041,8 @@ static void press(int x, int y)
 		trace2("window close ", desktop_kind_name(w->kind));
 		if (w->kind == DESK_WIN_VIEWER)
 			view_buffers_put();
+		if (w->kind == DESK_WIN_BROWSER)
+			deskweb_close();
 		(void)desktop_close(&desk, h.win);
 		break;
 	case DESK_PART_MINIMISE:
@@ -969,6 +1055,15 @@ static void press(int x, int y)
 		(void)desktop_focus(&desk, h.win);
 		if (w->kind == DESK_WIN_FILES)
 			file_clicked(h.row);
+		if (w->kind == DESK_WIN_BROWSER) {
+			const struct desk_rect c = desktop_content_rect(&desk, w);
+
+			flush();
+			if (deskweb_click(x - c.x, y - c.y)) {
+				desktop_paint(&desk, w->frame, &host);
+				gfx_cursor_refresh();
+			}
+		}
 		if (w->kind == DESK_WIN_APP) {
 			const struct app_win *a = app_by_id(w->id);
 
@@ -1057,6 +1152,7 @@ static void desk_thread(void *arg)
 			viewer_open(path);
 		}
 		app_service();
+		web_service();
 		if (m->presses != presses) {
 			presses = m->presses;
 			press(m->press_x, m->press_y);
@@ -1103,6 +1199,10 @@ bool desktop_start(enum de_id layout)
 
 		if (boot_cmdline_get("view", path, sizeof(path)))       /* view=/home/x.png */
 			view_request(path);
+		if (boot_cmdline_get("browse", path, sizeof(path))) {   /* browse=http://... */
+			mos_strlcpy(wreq_addr, path, sizeof(wreq_addr));
+			__atomic_add_fetch(&wreq_seq, 1, __ATOMIC_RELEASE);
+		}
 	}
 	if (boot_cmdline_get("desk_demo", NULL, 0)) {   /* overlapping windows to look at */
 		(void)desktop_open(&desk, DESK_WIN_SYSTEM);

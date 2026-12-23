@@ -96,6 +96,7 @@ UI_C := \
 KERNEL_C := \
 	kernel/setup.c \
 	kernel/deskrun.c \
+	kernel/deskweb.c \
 	kernel/ata.c \
 	kernel/ahci.c \
 	kernel/net/netdev.c \

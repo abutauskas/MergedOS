@@ -589,6 +589,11 @@ int monitor_exec(const char *line)
 		return argv[1] ? cmd_run(argv[1]) : -MERR_INVAL;
 	case MSH_WINE:
 		return cmd_wine(argc > 1 ? argv[1] : NULL);
+	case MSH_BROWSER:
+		if (desktop_browse(argv[1]))
+			return 0;
+		kprintf("browser: the desktop is not running\n");
+		return -MERR_NOSYS;
 	case MSH_OPEN:
 		return cmd_open(argv[1]);
 	case MSH_FILE:
