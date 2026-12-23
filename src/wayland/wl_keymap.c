@@ -98,6 +98,7 @@ const char wl_keymap_text[] =
 	" interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };\n"
 	"};\n"
 	"xkb_symbols \"mos\" {\n"
+	" name[Group1] = \"English (US)\";\n"      /* winewayland looks layouts up by name */
 	" key <ESC> { [ Escape ] };\n"
 	" key <AE01> { type = \"TWO_LEVEL\", [ 1, exclam ] };\n"
 	" key <AE02> { type = \"TWO_LEVEL\", [ 2, at ] };\n"

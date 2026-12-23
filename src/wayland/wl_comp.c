@@ -218,7 +218,7 @@ static void blit(struct wl_client *c, int si)
 			return;
 		}
 	}
-	if (s->dw <= 0 && s->dh <= 0) {
+	if (sw == b->w && sh == b->h) {          /* unscaled (winewayland sets a 1:1 viewport) */
 		int x0 = dx < 0 ? -dx : 0, y0 = dy < 0 ? -dy : 0;
 		int w = sw - x0, hh = sh - y0;
 

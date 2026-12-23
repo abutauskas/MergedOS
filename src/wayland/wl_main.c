@@ -380,9 +380,18 @@ static void handle_events(void)
 			unsigned mods, k = wl_ascii_to_key((int)e->code, &mods);
 
 			if (k) {
+				/* The modifier keys too: winewayland 9.0 tracks them from key events. */
+				if (mods & 1)
+					wl_in_key(&srv, 42, true);      /* KEY_LEFTSHIFT */
+				if (mods & 4)
+					wl_in_key(&srv, 29, true);      /* KEY_LEFTCTRL */
 				wl_in_mods(&srv, mods);
 				wl_in_key(&srv, k, true);
 				wl_in_key(&srv, k, false);
+				if (mods & 4)
+					wl_in_key(&srv, 29, false);
+				if (mods & 1)
+					wl_in_key(&srv, 42, false);
 				wl_in_mods(&srv, 0);
 			}
 			break;
