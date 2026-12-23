@@ -119,3 +119,9 @@ void de_recommend(const struct hw_profile *hw, struct de_recommendation *out)
 	/* Below every minimum spec: the retro profile is the fallback of last resort. */
 	out->best = best < 0 ? DE_RETRO : (enum de_id)best;
 }
+
+/* A 64 MiB machine reports a little less; anything under 128 MiB counts as one. */
+const char *de_default_browser(u32 ram_mib)
+{
+	return ram_mib < 128 ? "pocketweb" : "firefox";
+}

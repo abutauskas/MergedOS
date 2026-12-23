@@ -173,6 +173,7 @@ int main(void)
 		{ "wayland (wire codec, compositor, socketpair client, fuzz)", test_wayland },
 		{ "Darwin: XNU calls, Mach-O dynamic plans, imports, .app report", test_darwin },
 		{ "network stack (ARP/IP/UDP/TCP/DHCP, lossy wire, fuzz)", test_net },
+		{ "Pocket Web (URLs, HTTP, DNS, HTML, layout, window, fuzz)", test_browser },
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(suites); i++) {

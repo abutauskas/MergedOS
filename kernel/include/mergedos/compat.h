@@ -40,6 +40,16 @@ static inline int mos_strcasecmp(const char *a, const char *b)
 	}
 }
 
+static inline int mos_strncasecmp(const char *a, const char *b, size_t n)
+{
+	for (; n; a++, b++, n--) {
+		int d = mos_tolower((u8)*a) - mos_tolower((u8)*b);
+		if (d || !*a)
+			return d;
+	}
+	return 0;
+}
+
 /* Always NUL-terminates (when cap > 0); returns strlen(src). */
 static inline size_t mos_strlcpy(char *dst, const char *src, size_t cap)
 {
