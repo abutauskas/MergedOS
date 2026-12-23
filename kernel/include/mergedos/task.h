@@ -12,7 +12,7 @@
 #define TASK_FD_MAX      1024
 #define TASK_CWD_MAX     192
 #define TASK_VM_LIMIT    (1ULL << 47)  /* address space a process may reserve (lazily backed) */
-#define TASK_PAGE_LIMIT  (1u << 18)    /* pages a process may actually hold: 1 GiB */
+#define TASK_PAGE_LIMIT  (1u << 19)    /* pages a process may actually hold: 2 GiB */
 #define TASK_MMAP_BASE   0x0000100000000000ULL
 #define USER_STACK_TOP   0x00007FFFFFFFF000ULL
 #define USER_STACK_PAGES 16             /* mapped at exec; the rest on demand */
@@ -144,8 +144,8 @@ void task_mark_cleanup(void);                   /* zombies to release at the nex
 int  task_copy_to_as(u64 pml4, u64 va, const void *src, u64 len);
 
 /* Strings for a new program's stack: argc argv strings, then envc env strings. */
-#define EXEC_ARGS_MAX 64
-#define EXEC_ARGS_BUF 3072
+#define EXEC_ARGS_MAX 128
+#define EXEC_ARGS_BUF 8192
 struct exec_args {
 	u32 argc, envc, len;
 	char path[128];                 /* the executable's path (AT_EXECFN)       */
