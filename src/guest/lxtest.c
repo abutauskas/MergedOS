@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/times.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -274,6 +275,11 @@ static void test_files(void)
 		unlink("big");
 	}
 	CHECK(open("/proc/self/maps", O_RDONLY) >= 0);
+	{
+		struct tms tms;
+
+		CHECK(times(&tms) != (clock_t)-1 && sysconf(_SC_CLK_TCK) == 100);
+	}
 	chdir("/");
 	unlink("/tmp/lxd/l");
 	unlink("/tmp/lxd/f");
