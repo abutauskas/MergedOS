@@ -269,6 +269,15 @@ $(BUILD)/guest/wlclient.linux: src/guest/wlclient.c src/wayland/wl_wire.c src/wa
 		-Wl,-z,noexecstack -Wl,-z,noseparate-code -o $@ src/guest/wlclient.c src/wayland/wl_wire.c
 GUEST_BINS += $(BUILD)/guest/wlclient.linux
 
+# Starts the compositor and Wine for the shell's `wine` command (kernel/monitor.c).
+$(BUILD)/guest/winegui.linux: src/guest/winegui.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -Os -Wall -Wextra -static -nostdlib -ffreestanding -fno-pic -no-pie \
+		-fno-stack-protector -fcf-protection=none -fno-asynchronous-unwind-tables \
+		-fno-builtin -fno-tree-loop-distribute-patterns -s -Wl,--build-id=none \
+		-Wl,-z,noexecstack -Wl,-z,noseparate-code -o $@ $<
+# (copied into the boot module, not the kernel initrd: see USER_TAR)
+
 $(eval $(call GUEST_RULE,hello.linux,hello_linux.S))
 $(eval $(call GUEST_RULE,hello.freebsd,hello_freebsd.S))
 $(eval $(call GUEST_RULE,hello.macho,hello_macho.S))
@@ -472,10 +481,11 @@ $(WINE_TAR): Makefile
 # `make wine` has fetched them. Module frames are not kernel footprint.
 USER_TAR := $(BUILD)/boot/user.tar
 
-$(USER_TAR): $(NTRT_BIN) $(BUILD)/guest/win32_hello.exe FORCE | wine-optional
+$(USER_TAR): $(NTRT_BIN) $(BUILD)/guest/win32_hello.exe $(BUILD)/guest/winegui.linux FORCE | wine-optional
 	@rm -rf $(BUILD)/boot/stage && mkdir -p $(BUILD)/boot/stage/sys $(BUILD)/boot/stage/windows $(BUILD)/boot/stage/bin
 	@[ -d $(WINE_DIR)/stage/windows ] && cp -a $(WINE_DIR)/stage/windows/. $(BUILD)/boot/stage/windows/ || true
 	@cp $(NTRT_BIN) $(BUILD)/boot/stage/sys/ntrt.bin
+	@cp $(BUILD)/guest/winegui.linux $(BUILD)/boot/stage/bin/
 	@[ -s $(BUILD)/guest/win32_hello.exe ] && cp $(BUILD)/guest/win32_hello.exe $(BUILD)/boot/stage/bin/ || true   # 32-bit PE for the WoW64 check (module: not footprint)
 	@tar --format=ustar --owner=0 --group=0 -cf $@.tmp -C $(BUILD)/boot/stage sys windows bin
 	@mv $@.tmp $@
@@ -537,6 +547,12 @@ test-boot: $(KERNEL_ELF32) $(USER_TAR) $(SYSROOT)
 			tools/boot-test.sh $(KERNEL_ELF32) 512; \
 	else echo "boot-test: Wine module not available (make wine-linux failed): Wine run skipped"; fi
 
+# Wine's notepad.exe on the desktop (make wine-linux; slow without KVM, so not part of `test`).
+.PHONY: test-wine-gui
+test-wine-gui: $(KERNEL_ELF32) $(USER_TAR) $(SYSROOT)
+	@$(MAKE) -s wine-linux
+	QEMU=$(QEMU) $(PYTHON) tools/wine-gui-test.py $(KERNEL_ELF32) $(SYSROOT),$(USER_TAR),$(WINE_LX_TAR) $(WINE_SHOT)
+
 # Install onto an emulated dual-boot IDE disk; prove existing partitions are untouched.
 test-disk: $(KERNEL_ELF32) $(USER_TAR) $(SYSROOT)
 	QEMU=$(QEMU) PYTHON=$(PYTHON) BOOT_MODULE=$(USER_TAR) SYSROOT=$(SYSROOT) tools/disk-test.sh $(KERNEL_ELF32)
@@ -581,6 +597,9 @@ clean:
 # Fetched at build time, never committed, never run on the host; docs/WINE_STACK.md.
 WINE_LX     := $(BUILD)/wine/lx
 WINE_LX_TAR := $(BUILD)/wine/lx.tar
+# What Wine's Wayland driver needs for windows (package names of Ubuntu 24.04).
+WINE_GUI_PKGS := libwayland-client0 libffi8 libxkbcommon0 libxkbregistry0 libxml2 libicu74 libstdc++6 \
+	zlib1g libfreetype6 libfontconfig1 libexpat1 libpng16-16t64 libbz2-1.0 libbrotli1 fonts-wine xkb-data
 wine-linux: $(WINE_LX_TAR)
 $(WINE_LX_TAR): tools/wine_pack.py
 	@mkdir -p $(WINE_LX)/deb
@@ -590,6 +609,9 @@ $(WINE_LX_TAR): tools/wine_pack.py
 		{ dpkg --add-architecture i386 && apt-get update -qq >/dev/null 2>&1; }; \
 		(cd $(WINE_LX)/deb && apt-get download libwine:i386 >/dev/null 2>&1) || \
 		echo "note: libwine:i386 not available; the 32-bit (WoW64) checks will be skipped"; }
+	@ls $(WINE_LX)/deb/xkb-data_*.deb >/dev/null 2>&1 || \
+		(cd $(WINE_LX)/deb && apt-get download $(WINE_GUI_PKGS) >/dev/null 2>&1) || \
+		{ rm -f $(WINE_LX)/deb/xkb-data_*.deb; echo "note: GUI libraries not available; no windows from Wine"; }
 	@for d in $(WINE_LX)/deb/*.deb; do n=$$(basename $$d .deb); \
 		[ -d $(WINE_LX)/x/$$n ] || { mkdir -p $(WINE_LX)/x/$$n && dpkg-deb -x $$d $(WINE_LX)/x/$$n; }; done
 	WINE_ALL=1 $(PYTHON) tools/wine_pack.py $@ $$(command -v $(WINE_STRIP) || echo cp) $(WINE_LX)/x/*

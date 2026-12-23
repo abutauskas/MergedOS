@@ -81,13 +81,17 @@ Still open:
   CLI programs run (docs/DARWIN_USERSPACE.md); Mach IPC, Apple frameworks
   and real macOS binaries are still open
 - Binary property lists, code-signature parsing
+- Wine's own stack on the Linux personality (docs/WINE_STACK.md). Done:
+  console programs (64- and 32-bit) and windows: `wine` in the shell shows
+  Notepad on the desktop with mouse and keyboard
 
 ## M8 - Graphics and desktops
 
 - Display server, GPU acceleration through Linux DRM drivers
 - The four desktops as real sessions, with the memory budgets the selector
   assumes (2, 8, 48 and 128 MiB)
-- Win32 GDI/USER and a free AppKit-compatible layer for GUI programs
+- Win32 GDI/USER (today through Wine and the in-guest Wayland compositor) and a
+  free AppKit-compatible layer for GUI programs
 
 ## Not planned
 

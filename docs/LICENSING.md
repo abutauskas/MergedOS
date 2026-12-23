@@ -29,6 +29,28 @@ the project expects to meet, including the GPL.
 | glibc | LGPL-2.1+ | As a shared library | |
 | xz (liblzma), zstd | 0BSD / BSD-3-Clause | Yes | Intended codec sources |
 
+## Fetched at build time, never committed
+
+`make wine` / `make wine-linux` download distribution packages into `build/`
+and pack files from them, unmodified except as noted, into boot modules. A
+module or image that contains them is distributed under their licences (with
+source available from the distribution).
+
+| Package (Ubuntu 24.04) | What is packed | Licence |
+|---|---|---|
+| wine64, libwine, fonts-wine | loader, server, Unix libraries, PE DLLs and programs, fonts; debug sections stripped, one line added to `wine.inf` | LGPL-2.1+ |
+| libz-mingw-w64, zlib1g | zlib1.dll, libz | Zlib |
+| libunwind8, libffi8, libxml2, libwayland-client0 | shared libraries | MIT |
+| libxkbcommon0, libxkbregistry0 | shared libraries | MIT/X11 |
+| xkb-data | `rules/evdev.xml` | MIT/X11 |
+| liblzma5 | liblzma | 0BSD / public domain |
+| libgcc-s1, libstdc++6 | GCC runtime | GPL-3.0 with the GCC Runtime Library Exception |
+| libicu74 | libicuuc, libicudata | Unicode-3.0 (ICU) |
+| libfreetype6 | libfreetype | FreeType License (or GPL-2.0) |
+| libpng16-16t64 | libpng | libpng-2.0 |
+| libbz2-1.0 | libbz2 | bzip2 licence (BSD-like) |
+| libbrotli1 | libbrotli | MIT |
+
 ## Plan for Linux driver support
 
 To keep the core kernel BSD-licensed while still using Linux drivers:

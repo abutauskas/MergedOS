@@ -70,10 +70,6 @@ without the file in place first, wineboot and then every program importing
 user32 (cmd.exe) end with that status and print nothing. An earlier version of
 the test copied the file with the host's `/bin/busybox` after wineboot; on a
 build host without busybox the copy silently did nothing.
-"Wine cannot find the FreeType font library" is printed once per process that
-initialises fonts: the module carries no libfreetype, Wine then runs without
-TrueType fonts, which console programs do not need.
-
 What the earlier `user32.dll.CreateDialogParamW` failure was: not the kernel.
 user32 imports `zlib1.dll` (Debian's libz-mingw-w64), which was missing from
 the module, so user32 failed to load and Wine bound a stub. `wine_pack.py` now
@@ -149,3 +145,34 @@ Wine boot self-test runs `src/guest/win32_hello.exe` (built with
 Not done: `modify_ldt`, 32-bit ELF processes, `sysenter`/`syscall` from 32-bit
 code (Wine never issues them), the prefix still needs the 32-bit `zlib1.dll`
 placed in `syswow64` before wineboot (not in wine.inf's list).
+
+## Windows on the screen: `wine [program.exe]`
+
+In the booted OS, the shell command `wine` (default `notepad.exe`; `wine
+winver.exe` works too) runs `bin/winegui.linux` (src/guest/winegui.c, in the
+boot module): it starts the compositor (docs/WAYLAND.md), creates the prefix on
+first use (`wineboot`, then `wineserver -w`: wine64 itself gives up waiting for
+wineboot after a few minutes, which slow emulation can exceed), runs the
+program with `winewayland.drv` and stops the compositor when it ends. The
+window is a window of the MergedOS desktop; mouse and keyboard work.
+
+- Module (`make wine-linux`): `winewayland.so`, libwayland-client, libffi,
+  libxkbcommon, libxkbregistry (with libxml2, ICU, libstdc++) and
+  `xkb/rules/evdev.xml`, FreeType (libpng, bzip2, brotli), fontconfig (expat)
+  with a three-line `fonts.conf`, and Wine's own fonts. One line added to
+  `wine.inf` selects the Wayland driver in new prefixes. About 290 MB.
+- fontconfig is mandatory in practice: with FreeType but without fontconfig,
+  Wine 9.0's win32u calls through a NULL pointer inside a `pthread_once`, the
+  fault is swallowed, and every later process deadlocks on that lock.
+- Kernel: `link`/`linkat` answer EPERM (no hard links in ramfs; fontconfig
+  falls back). An ordinary boot no longer runs the Wine self-test (minutes);
+  `selftest` and `winetest` still do.
+- Check: `make test-wine-gui` (tools/wine-gui-test.py; not part of `make test`,
+  about 2.5 minutes without KVM): boots with 512 MiB, types `wine`, clicks into
+  Notepad, types a line and checks on screenshots that the dark glyphs appear in
+  the white edit control. `WINE_SHOT=file.png` keeps the last one.
+- Limits: the desktop frame is titled "Window" (Wine 9.0's driver sends no
+  title) and Wine draws its own title bar inside it; Wine windows cannot be
+  resized or moved by their own title bar; at most 4 windows (`MWM_MAX_WIN`);
+  keys are the console's ASCII plus arrows; `modify_ldt` still missing.
+

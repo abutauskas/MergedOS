@@ -46,7 +46,9 @@ or clipboard in 9.0. We serve:
   destroy, title, pixels, resize), `read` = 32-byte events (pointer motion,
   button, key, focus, close request). Nonblocking read supported. One opener.
 - Keys: the kernel console delivers ASCII; the compositor maps characters back
-  to evdev keycodes + shift (US layout) and sends press+release.
+  to evdev keycodes (US layout) and sends press+release, wrapped in Shift/Ctrl
+  key events as needed (winewayland 9.0 tracks modifiers from keys). The keymap
+  names its layout: winewayland crashes on a nameless one.
   The served keymap is a fixed text file (`wl_keymap.h`) sent through a memfd.
 
 ## Limits (v1)

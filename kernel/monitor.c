@@ -508,6 +508,27 @@ static int cmd_fence(int argc, char **argv)
 	return -MERR_INVAL;
 }
 
+/*
+ * A Windows program on Wine's stack with its window on the desktop: the guest
+ * launcher starts the compositor and, on first use, creates the Wine prefix
+ * (docs/WINE_STACK.md).
+ */
+static int cmd_wine(const char *prog)
+{
+	static const char *const env[] = { "HOME=/home/user", NULL };
+	const char *const argv[] = { "winegui", prog, NULL };
+	struct exec_report rep = { 0 };
+	int rc;
+
+	task_set_tick_limit(0);         /* wineserver and friends must not hit the CPU budget */
+	rc = task_exec_argv("/bin/winegui.linux", argv, env, &rep);
+	if (rc) {
+		kprintf("msh: wine: %s\n", load_error(rc));
+		return rc;
+	}
+	return rep.exit_code;
+}
+
 int monitor_exec(const char *line)
 {
 	char buf[LINE_MAX_LEN];
@@ -566,6 +587,8 @@ int monitor_exec(const char *line)
 		return cmd_which(argv[1]);
 	case MSH_RUN:
 		return argv[1] ? cmd_run(argv[1]) : -MERR_INVAL;
+	case MSH_WINE:
+		return cmd_wine(argc > 1 ? argv[1] : NULL);
 	case MSH_OPEN:
 		return cmd_open(argv[1]);
 	case MSH_FILE:

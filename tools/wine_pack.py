@@ -24,6 +24,18 @@ authz mswsock dnsapi winspool""".split()
 I386_PE = "ntdll kernel32 kernelbase msvcrt ucrtbase user32 gdi32 advapi32 sechost rpcrt4 cmd conhost win32u imm32 version shlwapi rundll32 wineboot services start setupapi".split()
 UNIX = "ntdll win32u ws2_32 bcrypt mountmgr nsiproxy netapi32 secur32 crypt32 dnsapi".split()
 LIBS = ["libunwind.so.8", "liblzma.so.5", "libgcc_s.so.1"]
+# Windows on the screen (docs/WINE_STACK.md): winewayland.so, its libraries and FreeType.
+# fontconfig is not optional: Wine 9.0's win32u calls it unchecked once FreeType has loaded.
+FONTS_CONF = b"""<?xml version="1.0"?>
+<!-- MergedOS: Wine's own fonts are all there is. -->
+<fontconfig>
+  <dir>/usr/share/wine/fonts</dir>
+  <cachedir>/tmp/fontconfig</cachedir>
+</fontconfig>
+"""
+GUI_LIBS = """libwayland-client.so.0 libffi.so.8 libxkbcommon.so.0 libxkbregistry.so.0 libxml2.so.2
+libicuuc.so.74 libicudata.so.74 libstdc++.so.6 libz.so.1 libfreetype.so.6 libpng16.so.16
+libbz2.so.1.0 libbrotlidec.so.1 libbrotlicommon.so.1 libfontconfig.so.1 libexpat.so.1""".split()
 
 
 def find(roots, rel):
@@ -123,6 +135,20 @@ def main():
         zi = find(roots, "usr/i686-w64-mingw32/lib/zlib1.dll")
         if zi:
             add(f"{wd}i386-windows/zlib1.dll", zi, 0o644)
+    gui = find(roots, f"{wd}x86_64-unix/winewayland.so")
+    libs = list(LIBS)
+    if gui:
+        add(f"{wd}x86_64-unix/winewayland.so", gui)
+        libs += GUI_LIBS
+        fonts = find(roots, "usr/share/wine/fonts")
+        for f in sorted(os.listdir(fonts)) if fonts else []:
+            p = find(roots, f"usr/share/wine/fonts/{f}")      # may be a link into another package
+            if p:
+                add(f"usr/share/wine/fonts/{f}", p, 0o644)
+        tree["etc/fonts/fonts.conf"] = (FONTS_CONF, 0o644)
+        rules = find(roots, "usr/share/X11/xkb/rules/evdev.xml")
+        if rules:
+            add("usr/share/X11/xkb/rules/evdev.xml", rules, 0o644)
     z = find(roots, "usr/x86_64-w64-mingw32/lib/zlib1.dll")   # user32 imports it (libz-mingw-w64)
     if z:
         add(f"{wd}x86_64-windows/zlib1.dll", z, 0o644)
@@ -130,12 +156,20 @@ def main():
     for f in sorted(os.listdir(nls)):
         add(f"usr/share/wine/nls/{f}", os.path.join(nls, f), 0o644)
     add("usr/share/wine/wine.inf", find(roots, "usr/share/wine/wine.inf"), 0o644)
-    for n in LIBS:
+    if gui:     # new prefixes use the Wayland driver (Wine's default list is "mac,x11")
+        data, mode = tree["usr/share/wine/wine.inf"]
+        head = b"\n[Misc]"
+        assert head in data, "wine.inf has no [Misc] section"
+        data = data.replace(head, head + b'\nHKCU,Software\\Wine\\Drivers,"Graphics",,"wayland"', 1)
+        tree["usr/share/wine/wine.inf"] = (data, mode)
+    for n in libs:
         for d in ("lib/x86_64-linux-gnu", "usr/lib/x86_64-linux-gnu"):
             p = find(roots, f"{d}/{n}")
             if p:
                 add(f"lib/x86_64-linux-gnu/{n}", p)
                 break
+        else:
+            sys.exit(f"wine_pack: {n} not found")
     members, dirs = [], set()
     for path in sorted(tree):
         parts = path.split("/")
