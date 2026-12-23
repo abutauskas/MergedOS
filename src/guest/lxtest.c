@@ -14,6 +14,8 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/times.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -255,7 +257,29 @@ static void test_files(void)
 	close(fd);
 	fd = open("/dev/null", O_RDWR);
 	CHECK(fd >= 0 && write(fd, "x", 1) == 1);
+	/* Wine silences its diagnostics when stderr looks like /dev/null. */
+	CHECK(fstat(fd, &s) == 0 && s.st_rdev == makedev(1, 3));
+	CHECK(stat("/dev/null", &s) == 0 && s.st_rdev == makedev(1, 3));
+	CHECK(fstat(2, &s) == 0 && s.st_rdev != makedev(1, 3));
+	close(fd);
+	{
+		/* One read of a file is never short (Wine loads PE sections this way). */
+		static char big[0x140000], back[0x140000];
+
+		memset(big, 'm', sizeof(big));
+		big[sizeof(big) - 1] = 'z';
+		fd = open("big", O_CREAT | O_RDWR, 0600);
+		CHECK(write(fd, big, sizeof(big)) == sizeof(big));
+		CHECK(pread(fd, back, sizeof(back), 0) == sizeof(back) && !memcmp(big, back, sizeof(big)));
+		close(fd);
+		unlink("big");
+	}
 	CHECK(open("/proc/self/maps", O_RDONLY) >= 0);
+	{
+		struct tms tms;
+
+		CHECK(times(&tms) != (clock_t)-1 && sysconf(_SC_CLK_TCK) == 100);
+	}
 	chdir("/");
 	unlink("/tmp/lxd/l");
 	unlink("/tmp/lxd/f");

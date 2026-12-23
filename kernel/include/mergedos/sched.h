@@ -20,7 +20,7 @@
 #include <mergedos/cpu.h>
 
 #define SCHED_HZ          100
-#define SCHED_MAX_THREADS 64
+#define SCHED_MAX_THREADS 1024
 #define KSTACK_SIZE       16384
 
 struct task;

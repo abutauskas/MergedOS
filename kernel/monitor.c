@@ -513,13 +513,15 @@ static int cmd_fence(int argc, char **argv)
  * launcher starts the compositor and, on first use, creates the Wine prefix
  * (docs/WINE_STACK.md).
  */
-static int cmd_wine(const char *prog)
+static int cmd_wine(int nargs, char **args)
 {
 	static const char *const env[] = { "HOME=/home/user", NULL };
-	const char *const argv[] = { "winegui", prog, NULL };
+	const char *argv[MAX_ARGS + 1] = { "winegui" };
 	struct exec_report rep = { 0 };
 	int rc;
 
+	for (int i = 1; i < nargs && i < MAX_ARGS; i++)
+		argv[i] = args[i];
 	task_set_tick_limit(0);         /* wineserver and friends must not hit the CPU budget */
 	rc = task_exec_argv("/bin/winegui.linux", argv, env, &rep);
 	if (rc) {
@@ -588,7 +590,7 @@ int monitor_exec(const char *line)
 	case MSH_RUN:
 		return argv[1] ? cmd_run(argv[1]) : -MERR_INVAL;
 	case MSH_WINE:
-		return cmd_wine(argc > 1 ? argv[1] : NULL);
+		return cmd_wine(argc, argv);
 	case MSH_BROWSER:
 		if (desktop_browse(argv[1]))
 			return 0;

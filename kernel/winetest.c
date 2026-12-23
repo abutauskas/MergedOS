@@ -14,13 +14,15 @@
 #include <mergedos/sched.h>
 #include <mergedos/lxsys.h>
 
+#define TEE_CAP (32u << 10)     /* console output of one run, Wine's messages included */
+
 int wine_boot_check(void)
 {
 	static const char *const env[] = {
 		"PATH=/usr/lib/wine:/bin", "HOME=/home/user", "TERM=dumb",
 		"WINEPREFIX=/home/user/.wine", "WINESERVER=/usr/lib/wine/wineserver64",
 		"LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:/lib:/lib64",
-		"WINEDEBUG=err+all", "WINEDLLOVERRIDES=winemenubuilder.exe=d",
+		"WINEDEBUG=err+all,fixme-all", "WINEDLLOVERRIDES=winemenubuilder.exe=d",
 		NULL,
 	};
 	static const struct {
@@ -75,7 +77,7 @@ int wine_boot_check(void)
 
 	for (unsigned i = 0; i < ARRAY_SIZE(runs); i++) {
 		struct exec_report rep = { 0 };
-		char *tee = kzalloc(4096);
+		char *tee = kzalloc(TEE_CAP);
 
 		if (i == 3 && !have32) {
 			kprintf("[wine] wow64                  skipped (no i386-windows DLLs or 32-bit test program)\n");
@@ -91,7 +93,7 @@ int wine_boot_check(void)
 		int rc;
 		bool ok;
 
-		vfs_console_tee(tee, tee ? 4096 : 0);
+		vfs_console_tee(tee, tee ? TEE_CAP : 0);
 		rc = task_exec_argv("/usr/lib/wine/wine64", runs[i].argv, env, &rep);
 		vfs_console_tee(NULL, 0);
 		ok = !rc && rep.exit_code == 0 && !rep.faulted &&

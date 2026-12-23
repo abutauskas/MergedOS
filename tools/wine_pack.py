@@ -22,7 +22,7 @@ setupapi cfgmgr32 wineusb winebus mountmgr msi wtsapi32 userenv nsi netapi32 iph
 secur32 crypt32 wintrust dbghelp apphelp oleaut32 uxtheme wldap32 mpr oleacc
 authz mswsock dnsapi winspool""".split()
 I386_PE = "ntdll kernel32 kernelbase msvcrt ucrtbase user32 gdi32 advapi32 sechost rpcrt4 cmd conhost win32u imm32 version shlwapi rundll32 wineboot services start setupapi".split()
-UNIX = "ntdll win32u ws2_32 bcrypt mountmgr nsiproxy netapi32 secur32 crypt32 dnsapi".split()
+UNIX = "ntdll win32u ws2_32 bcrypt mountmgr nsiproxy netapi32 secur32 crypt32 dnsapi dwrite".split()
 LIBS = ["libunwind.so.8", "liblzma.so.5", "libgcc_s.so.1"]
 # Windows on the screen (docs/WINE_STACK.md): winewayland.so, its libraries and FreeType.
 # fontconfig is not optional: Wine 9.0's win32u calls it unchecked once FreeType has loaded.

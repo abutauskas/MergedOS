@@ -13,10 +13,14 @@
 #define DLLS   "/usr/lib/x86_64-linux-gnu/wine/"
 #define PREFIX "/home/user/.wine"
 #define SOCKET "/tmp/wayland-0"
+#define FIREFOX "/usr/lib/firefox/firefox.exe"  /* make firefox */
+#define FIREFOX_HOME "file:///Z:/usr/share/mergedos/start.html"
 
 enum { SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_socket = 41,
        SYS_connect = 42, SYS_nanosleep = 35, SYS_fork = 57, SYS_execve = 59, SYS_exit = 60,
        SYS_wait4 = 61, SYS_kill = 62, SYS_access = 21, SYS_mkdir = 83 };
+
+#define WINE_ARGS 16
 
 struct sockaddr_un { uint16_t family; char path[108]; };
 
@@ -31,13 +35,30 @@ static long sys(long n, long a, long b, long c)
 }
 #define SYS(n, a, b, c) sys(n, (long)(a), (long)(b), (long)(c))
 
-static char *const wine_env[] = {
+static char *wine_env[] = {
 	"PATH=/usr/lib/wine:/bin", "HOME=/home/user", "TERM=dumb", "WINEPREFIX=" PREFIX,
 	"WINESERVER=/usr/lib/wine/wineserver64",
-	"LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:/lib:/lib64", "WINEDEBUG=err+all",
+	"LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:/lib:/lib64", "WINEDEBUG=err+all,fixme-all",
 	"WINEDLLOVERRIDES=winemenubuilder.exe=d", "XDG_RUNTIME_DIR=/tmp",
-	"WAYLAND_DISPLAY=wayland-0", NULL,
+	"WAYLAND_DISPLAY=wayland-0",
+	/* Firefox's Windows sandbox and crash reporter need more of Windows than
+	 * Wine has; docs/WINE_STACK.md says what that costs. */
+	"MOZ_DISABLE_CONTENT_SANDBOX=1", "MOZ_DISABLE_GMP_SANDBOX=1",
+	"MOZ_DISABLE_GPU_SANDBOX=1", "MOZ_DISABLE_RDD_SANDBOX=1",
+	"MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1", "MOZ_DISABLE_UTILITY_SANDBOX=1",
+	"MOZ_CRASHREPORTER_DISABLE=1", NULL,
 };
+
+/*
+ * No OpenGL or Direct3D under Firefox (there is no GPU): without these it
+ * renders in software at once instead of probing them again and again.
+ */
+static void set_overrides(void)
+{
+	for (int i = 0; wine_env[i]; i++)
+		if (wine_env[i][0] == 'W' && wine_env[i][4] == 'D' && wine_env[i][5] == 'L')
+			wine_env[i] = "WINEDLLOVERRIDES=winemenubuilder.exe,opengl32,d3d11,dxgi,wined3d=d";
+}
 
 static void say(const char *s)
 {
@@ -126,17 +147,45 @@ static int make_prefix(void)
 	return SYS(SYS_access, PREFIX "/drive_c/windows/system32/kernel32.dll", 0, 0) ? -1 : 0;
 }
 
-static int run(const char *prog)
+static int same(const char *a, const char *b)
+{
+	while (*a && *a == *b)
+		a++, b++;
+	return *a == *b;
+}
+
+/* `args` is the program and its arguments, NULL-terminated. */
+static int run(char **args)
 {
 	char *const comp_argv[] = { "wl_comp", SOCKET, NULL };
-	char *const wine_argv[] = { "wine64", (char *)prog, NULL };
+	char *wine_argv[WINE_ARGS + 1] = { "wine64" };
+	const char *prog = args[0];
 	long comp = 0;
+	int n;
 	int rc;
 
 	if (SYS(SYS_access, WINE, 0, 0)) {
 		say("winegui: no Wine module (make wine-linux)\n");
 		return 1;
 	}
+	if (same(prog, "firefox") || same(prog, "firefox.exe")) {
+		if (SYS(SYS_access, FIREFOX, 0, 0)) {
+			say("winegui: no Firefox module (make firefox)\n");
+			return 1;
+		}
+		prog = FIREFOX;
+	}
+	wine_argv[1] = (char *)prog;
+	n = 2;
+	if (same(prog, FIREFOX)) {
+		/* Its launcher process otherwise exits at once, and we would stop the compositor. */
+		wine_argv[n++] = "--wait-for-browser";
+		set_overrides();
+		if (!args[1])
+			wine_argv[n++] = FIREFOX_HOME;
+	}
+	for (int i = 1; args[i] && n < WINE_ARGS; i++)
+		wine_argv[n++] = args[i];
 	if (!listening()) {
 		const struct { long sec, nsec; } tick = { 0, 100 * 1000 * 1000 };
 
@@ -170,7 +219,9 @@ __attribute__((used)) static void c_main(long *sp)
 	const int argc = (int)sp[0];
 	char **argv = (char **)(sp + 1);
 
-	SYS(SYS_exit, run(argc > 1 && argv[1][0] ? argv[1] : "notepad.exe"), 0, 0);
+	static char *notepad[] = { "notepad.exe", NULL };
+
+	SYS(SYS_exit, run(argc > 1 && argv[1][0] ? argv + 1 : notepad), 0, 0);
 	for (;;)
 		;
 }

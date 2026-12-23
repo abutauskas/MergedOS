@@ -51,6 +51,13 @@ source available from the distribution).
 | libbz2-1.0 | libbz2 | bzip2 licence (BSD-like) |
 | libbrotli1 | libbrotli | MIT |
 
+`make firefox` likewise downloads, checks by SHA-256 and packs
+`firefox-153.9.0esr-he7359fe_0.conda` from conda-forge (win-64): Mozilla
+Firefox, MPL-2.0, **as built by the conda-forge community, not by Mozilla**.
+Its licence and notices stay inside `omni.ja` (`about:license`); source is
+available from Mozilla and the conda-forge feedstock. "Firefox" is a Mozilla
+trademark; do not distribute an image as an official Firefox.
+
 ## Plan for Linux driver support
 
 To keep the core kernel BSD-licensed while still using Linux drivers:

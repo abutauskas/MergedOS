@@ -14,7 +14,14 @@ extern void user_thread_start(void);
 extern u64 syscall_kernel_rsp;
 void sched_thread_begin(void);
 
-static struct thread threads[SCHED_MAX_THREADS];
+/*
+ * A slot's struct is allocated on first use and kept (pointers to it stay
+ * valid); slot 0 and never-used slots cost a pointer each. `no_thread` stands
+ * in for the latter.
+ */
+static struct thread main_thread, no_thread;
+static struct thread *threads[SCHED_MAX_THREADS];
+static int nslots;                      /* slots ever used; the scans stop here */
 static struct thread *cur;
 static volatile u64 ticks;
 static bool reap_pending;
@@ -31,7 +38,9 @@ struct thread *thread_current(void)
 
 struct thread *thread_slot(int id)
 {
-	return id >= 0 && id < SCHED_MAX_THREADS ? &threads[id] : NULL;
+	if (id < 0 || id >= SCHED_MAX_THREADS)
+		return NULL;
+	return id < nslots ? threads[id] : &no_thread;
 }
 
 void fpu_save(u8 *fx)
@@ -131,8 +140,8 @@ static void finish_switch(void)
 	if (!reap_pending)
 		return;
 	reap_pending = false;
-	for (int i = 1; i < SCHED_MAX_THREADS; i++) {
-		struct thread *t = &threads[i];
+	for (int i = 1; i < nslots; i++) {
+		struct thread *t = threads[i];
 
 		if (t->state != T_DEAD || t == cur || !t->stack)
 			continue;
@@ -148,8 +157,8 @@ static void schedule(void)
 {
 	struct thread *prev = cur, *next = NULL;
 
-	for (int i = 1; i <= SCHED_MAX_THREADS && !next; i++) {
-		struct thread *t = &threads[(prev->id + i) % SCHED_MAX_THREADS];
+	for (int i = 1; i <= nslots && !next; i++) {
+		struct thread *t = threads[(prev->id + i) % nslots];
 
 		if (t->state == T_BLOCKED && t->wake_tick && ticks >= t->wake_tick)
 			t->state = T_READY;
@@ -159,7 +168,7 @@ static void schedule(void)
 	if (!next) {
 		if (prev->state == T_RUNNING)
 			return;                 /* nobody else wants the CPU */
-		next = &threads[IDLE_ID];
+		next = threads[IDLE_ID];
 	}
 	if (prev->state == T_RUNNING)
 		prev->state = T_READY;
@@ -209,11 +218,20 @@ static void idle(void *arg)
 static struct thread *alloc_thread(void)
 {
 	for (int i = 1; i < SCHED_MAX_THREADS; i++) {
-		struct thread *t = &threads[i];
+		struct thread *t = i < nslots ? threads[i] : NULL;
 
-		if (t->state == T_FREE) {
-			u64 phys = pmm_alloc_contig(KSTACK_SIZE / PAGE_SIZE);
+		if (!t || t->state == T_FREE) {
+			u64 phys;
 
+			if (!t) {
+				t = kzalloc(sizeof(*t));
+				if (!t)
+					return NULL;
+				t->id = i;
+				threads[i] = t;
+				nslots = i + 1;
+			}
+			phys = pmm_alloc_contig(KSTACK_SIZE / PAGE_SIZE);
 			if (!phys)
 				return NULL;
 			memset(t, 0, sizeof(*t));
@@ -284,15 +302,17 @@ struct thread *thread_create_user(struct task *proc, const struct trap_frame *re
 
 void sched_init(void)
 {
-	threads[0] = (struct thread){ .state = T_RUNNING, .name = "main", .id = 0 };
-	cur = &threads[0];
+	main_thread = (struct thread){ .state = T_RUNNING, .name = "main", .id = 0 };
+	threads[0] = &main_thread;
+	nslots = 1;
+	cur = &main_thread;
 	thread_create(idle, NULL, "idle");
 }
 
 bool thread_alive(int id)
 {
-	return id >= 0 && id < SCHED_MAX_THREADS && threads[id].state != T_FREE &&
-	       threads[id].state != T_DEAD;
+	return id >= 0 && id < nslots && threads[id]->state != T_FREE &&
+	       threads[id]->state != T_DEAD;
 }
 
 void thread_yield(void)
@@ -328,8 +348,8 @@ int thread_wake(const void *chan, u64 aux, int max)
 	u64 flags = irq_save();
 	int n = 0;
 
-	for (int i = 0; i < SCHED_MAX_THREADS && n < max; i++) {
-		struct thread *t = &threads[i];
+	for (int i = 0; i < nslots && n < max; i++) {
+		struct thread *t = threads[i];
 
 		if (t->state == T_BLOCKED && t->chan == chan && t->chan_aux == aux) {
 			t->state = T_READY;
@@ -345,10 +365,10 @@ void thread_wake_proc(struct task *proc)
 {
 	u64 flags = irq_save();
 
-	for (int i = 0; i < SCHED_MAX_THREADS; i++)
-		if (threads[i].state == T_BLOCKED && threads[i].proc == proc) {
-			threads[i].state = T_READY;
-			threads[i].woken = true;
+	for (int i = 0; i < nslots; i++)
+		if (threads[i]->state == T_BLOCKED && threads[i]->proc == proc) {
+			threads[i]->state = T_READY;
+			threads[i]->woken = true;
 		}
 	irq_restore(flags);
 }
@@ -385,10 +405,10 @@ void sched_print(void)
 
 	kprintf("  uptime %llu.%02llu s, timer %u Hz\n", (unsigned long long)(ticks / SCHED_HZ),
 		(unsigned long long)(ticks % SCHED_HZ), SCHED_HZ);
-	for (int i = 0; i < SCHED_MAX_THREADS; i++)
-		if (threads[i].state != T_FREE && threads[i].state != T_DEAD)
-			kprintf("  thread %d  %-8s %-8s %llu ticks\n", i, threads[i].name,
-				states[threads[i].state], (unsigned long long)threads[i].run_ticks);
+	for (int i = 0; i < nslots; i++)
+		if (threads[i]->state != T_FREE && threads[i]->state != T_DEAD)
+			kprintf("  thread %d  %-8s %-8s %llu ticks\n", i, threads[i]->name,
+				states[threads[i]->state], (unsigned long long)threads[i]->run_ticks);
 }
 
 /* ---- self-test ---------------------------------------------------------------- */

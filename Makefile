@@ -626,4 +626,38 @@ $(WINE_LX_TAR): tools/wine_pack.py
 		[ -d $(WINE_LX)/x/$$n ] || { mkdir -p $(WINE_LX)/x/$$n && dpkg-deb -x $$d $(WINE_LX)/x/$$n; }; done
 	WINE_ALL=1 $(PYTHON) tools/wine_pack.py $@ $$(command -v $(WINE_STRIP) || echo cp) $(WINE_LX)/x/*
 
+# Windows Firefox for Wine (docs/WINE_STACK.md): a community build from
+# conda-forge, fetched and checked at build time. Opt in: nothing else needs it.
+FIREFOX_PKG := firefox-153.9.0esr-he7359fe_0.conda
+FIREFOX_SHA := 338be4449ced91b4cad7a35d06e426a5401210bb22a67ac823636f64e889ce1e
+FIREFOX_URL := https://conda.anaconda.org/conda-forge/win-64/$(FIREFOX_PKG)
+FIREFOX_DIR := $(BUILD)/firefox
+FIREFOX_TAR := $(FIREFOX_DIR)/firefox.tar
+
+$(FIREFOX_DIR)/$(FIREFOX_PKG):
+	@mkdir -p $(FIREFOX_DIR)
+	curl -fsSL -o $@.tmp $(FIREFOX_URL)
+	echo "$(FIREFOX_SHA)  $@.tmp" | sha256sum -c -
+	@mv $@.tmp $@
+
+# cryptbase.dll: Firefox needs it and Wine 9.0 has none (src/winshim/cryptbase.def).
+$(FIREFOX_DIR)/cryptbase.dll: src/winshim/cryptbase.c src/winshim/cryptbase.def
+	@mkdir -p $(dir $@)
+	$(MINGW_CC) -Os -Wall -Wextra -shared -nostdlib -s -Wl,-e,DllMainCRTStartup -o $@ $^
+
+.PHONY: firefox
+firefox: wine-linux $(FIREFOX_TAR)
+$(FIREFOX_TAR): $(FIREFOX_DIR)/$(FIREFOX_PKG) $(FIREFOX_DIR)/cryptbase.dll src/firefox/mergedos.js src/firefox/start.html tools/firefox_pack.py
+	@rm -rf $(FIREFOX_DIR)/conda $(FIREFOX_DIR)/root
+	@mkdir -p $(FIREFOX_DIR)/conda $(FIREFOX_DIR)/root
+	$(PYTHON) -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' $< $(FIREFOX_DIR)/conda
+	zstd -dqc $(FIREFOX_DIR)/conda/pkg-*.tar.zst | tar -x -C $(FIREFOX_DIR)/root
+	$(PYTHON) tools/firefox_pack.py $@ $(FIREFOX_DIR)/root $(FIREFOX_DIR)/cryptbase.dll src/firefox/mergedos.js src/firefox/start.html
+
+# Firefox's window on the desktop (slow without KVM; 3 GiB of guest RAM).
+.PHONY: test-firefox
+test-firefox: $(KERNEL_ELF32) $(USER_TAR) $(SYSROOT)
+	@$(MAKE) -s firefox
+	QEMU=$(QEMU) $(PYTHON) tools/firefox-test.py $(KERNEL_ELF32) $(SYSROOT),$(USER_TAR),$(WINE_LX_TAR),$(FIREFOX_TAR) $(FIREFOX_SHOT)
+
 -include $(KDEPS)
