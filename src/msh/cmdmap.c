@@ -40,7 +40,7 @@ static const struct msh_cmd commands[] = {
 	  { N("de") } },
 	{ MSH_FENCE, "mergedfence", "domain blocker: mergedfence status|check <domain>|on|off",
 	  false, { N("mergedfence"), N("fence") } },
-	{ MSH_WINE, "wine", "run a Windows program on Wine, in a window: wine [program.exe]", false,
+	{ MSH_WINE, "wine", "run a Windows program on Wine, in a window: wine [program.exe|firefox] [args]", false,
 	  { N("wine") } },
 	{ MSH_SHUTDOWN, "poweroff", "power the machine off", false,
 	  { P("poweroff"), P("halt"), P("exit"), C("shutdown"), PS("Stop-Computer") } },

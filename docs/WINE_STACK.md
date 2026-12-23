@@ -176,3 +176,29 @@ window is a window of the MergedOS desktop; mouse and keyboard work.
   resized or moved by their own title bar; at most 4 windows (`MWM_MAX_WIN`);
   keys are the console's ASCII plus arrows; `modify_ldt` still missing.
 
+## Windows Firefox: `wine firefox [url]` (partial)
+
+**Status: the window and toolbar appear; no page is ever drawn.** The area below
+the toolbar stays blank, for a local file and for `about:config` alike, so
+typing a URL and loading over the network have not been tried.
+
+What `MOZ_LOG=DocumentChannel:5` shows: the parent process loads the file and
+logs `DocumentLoadListener RedirectToRealChannel`; the content process logs
+`DocumentChannelChild ctor uri=file:///...start.html` but never
+`RecvRedirectToRealChannel`, which follows on a Linux host with the same build
+and Wine 9.0 (where the page renders). The cause is not known.
+
+- Build: `make firefox` fetches Firefox 153.9.0 ESR win-64 from conda-forge (a
+  **community build**, not Mozilla's; ftp.mozilla.org was not reachable), checks
+  its SHA-256 and packs `build/firefox/firefox.tar` (43 files, about 290 MB).
+  Updater, crash reporter, installer and ML libraries are left out
+  (tools/firefox_pack.py). Normal builds and tests do not need it.
+- `cryptbase.dll` (src/winshim/) supplies the one export Wine 9.0 lacks.
+- **The Firefox sandboxes are disabled** (`MOZ_DISABLE_*_SANDBOX`, winegui.c):
+  do not point it at untrusted pages. src/firefox/mergedos.js selects software
+  rendering, one content process, no first-run pages and no background traffic.
+- Memory: peak 1.8 GiB in use on a 3 GiB machine, 590 MiB of it the boot
+  modules (Wine, sysroot, Firefox). Smaller machines were not tried.
+- Check: `make test-firefox` (tools/firefox-test.py, not part of `make test`)
+  boots with 3 GiB and checks only that the browser window and its toolbar are
+  painted; `FIREFOX_SHOT=file.png` keeps a screenshot.
