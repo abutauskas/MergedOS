@@ -540,8 +540,12 @@ $(BUILD)/host/run_tests: $(TEST_C) $(SHARED_C) $(UI_C) $(wildcard tests/*.h) $(B
 		-DDARWIN_ROOT=\"$(DARWIN_ROOT)\" \
 		-o $@ $(TEST_C) $(SHARED_C) $(UI_C)
 
-.PHONY: test test-host test-boot test-disk test-e2e
-test: test-host test-boot test-disk test-e2e
+.PHONY: test test-host test-boot test-disk test-e2e test-browser
+test: test-host test-boot test-disk test-e2e test-browser
+
+# Pocket Web in a 64 MiB machine against an HTTP server on the host (docs/BROWSER.md).
+test-browser: $(KERNEL_ELF32)
+	QEMU=$(QEMU) $(PYTHON) tools/browser-test.py $(KERNEL_ELF32) $(BROWSER_SHOT)
 
 test-host: $(BUILD)/host/run_tests $(BUILD)/fixtures/.stamp $(DARWIN_BINS)
 	$(BUILD)/host/run_tests

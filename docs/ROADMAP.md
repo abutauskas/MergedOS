@@ -58,6 +58,15 @@ Still open:
 - Own TCP/IP stack (docs/NETWORKING.md, replaces the FreeBSD port): done for virtio-net/e1000, IPv4, AF_INET on the Linux personality; open: IPv6, other personalities
 - UEFI boot
 
+## Web browser
+
+Done: Pocket Web, a one-tab HTML browser with its own engine, the default for
+64 MiB machines (see [BROWSER.md](BROWSER.md)).
+
+Open: TLS (to be a ported, reviewed library, never our own cryptography),
+style sheets, forms, GIF/JPEG, a mouse wheel; a full browser for larger
+machines.
+
 ## M6 - Package store
 
 - xz and zstd codecs (done: single-call decoders, CRC32/CRC64/SHA-256 and

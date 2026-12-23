@@ -29,14 +29,14 @@ DOWN, ENTER, TAB = "\x1b[B", "\r", "\t"
 
 
 class Machine:
-    def __init__(self, kernel, disk, append):
+    def __init__(self, kernel, disk, append, extra=()):
         self.log = b""
         self.proc = subprocess.Popen(
             [QEMU, "-m", "64", "-no-reboot", "-display", "none", "-serial", "stdio",
              "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
              "-device", "ahci,id=ahci", "-drive", f"id=d0,file={disk},format=raw,if=none",
              "-device", "ide-hd,drive=d0,bus=ahci.0", "-kernel", kernel, "-append", append,
-             "-monitor", f"unix:{disk}.mon,server,nowait"],
+             "-monitor", f"unix:{disk}.mon,server,nowait", *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         os.set_blocking(self.proc.stdout.fileno(), False)
         self.sel = selectors.DefaultSelector()
