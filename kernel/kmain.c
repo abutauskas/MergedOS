@@ -84,7 +84,7 @@ void machine_poweroff(int status)
 void system_mem_report(void)
 {
 	struct pmm_stats st;
-	u64 image = (u64)(__kernel_end - __kernel_start);
+	u64 image = (u64)(__kernel_end - __kernel_start), used, files;
 
 	pmm_get_stats(&st);
 	kprintf("[mem] kernel image: text %llu KiB, rodata %llu KiB, data %llu KiB, bss %llu KiB\n",
@@ -92,11 +92,16 @@ void system_mem_report(void)
 		(unsigned long long)(__rodata_end - __rodata_start) / 1024,
 		(unsigned long long)(__data_end - __data_start) / 1024,
 		(unsigned long long)(__bss_end - __bss_start) / 1024);
+	/* What is left of the used frames after programs and RAM files is the kernel's own. */
+	used = st.usable_frames - st.free_frames - st.module_frames;
+	files = ramfs_data_frames();
 	kprintf("[mem] kernel footprint: %llu KiB resident (image + boot tables %llu KiB, "
-		"frame bitmap %llu KiB), peak %llu KiB\n",
-		(unsigned long long)(st.usable_frames - st.free_frames - st.module_frames) * 4,
-		(unsigned long long)image / 1024, (unsigned long long)st.bitmap_frames * 4,
-		(unsigned long long)st.peak_used_frames * 4);
+		"frame bitmaps %llu KiB)\n",
+		(unsigned long long)(used - st.user_frames - files) * 4,
+		(unsigned long long)image / 1024, (unsigned long long)st.bitmap_frames * 4);
+	kprintf("[mem] programs %llu KiB, RAM files %llu KiB; total in use %llu KiB, peak %llu KiB\n",
+		(unsigned long long)st.user_frames * 4, (unsigned long long)files * 4,
+		(unsigned long long)used * 4, (unsigned long long)st.peak_used_frames * 4);
 	if (st.module_frames)
 		kprintf("[mem] boot module (user files, not counted above): %llu KiB\n",
 			(unsigned long long)st.module_frames * 4);

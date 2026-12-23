@@ -129,7 +129,7 @@ u64 vmm_map_user(u64 pml4_phys, u64 va, u32 prot)
 		return 0;
 
 	if (!pte_has_frame(*pte)) {
-		u64 frame = pmm_alloc();
+		u64 frame = pmm_alloc_user();
 
 		if (!frame)
 			return 0;
@@ -205,7 +205,7 @@ int vmm_cow_fault(u64 pml4_phys, u64 va)
 		return -MERR_FAULT;
 	frame = *pte & PTE_ADDR;
 	if (pmm_refs(frame) > 1) {
-		copy = pmm_alloc();
+		copy = pmm_alloc_user();
 		if (!copy)
 			return -MERR_NOMEM;
 		memcpy(phys_to_virt(copy), phys_to_virt(frame), PAGE_SIZE);

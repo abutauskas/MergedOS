@@ -40,10 +40,13 @@ struct pmm_stats {
 	u64 bitmap_frames;      /* allocator metadata                        */
 	u64 module_frames;      /* boot module (sysroot archive), read only  */
 	u64 peak_used_frames;   /* high-water mark of usable - free          */
+	u64 user_frames;        /* frames holding program memory             */
 };
 
 void pmm_init(const struct boot_info *bi);
 u64  pmm_alloc(void);               /* zeroed 4 KiB frame, 0 when out of memory */
+u64  pmm_alloc_user(void);          /* pmm_alloc(), accounted as program memory */
+u64  ramfs_data_frames(void);       /* whole frames holding RAM-file contents   */
 void pmm_free(u64 phys);            /* drops a reference; frees with the last */
 void pmm_ref(u64 phys);             /* one more owner of a frame (COW, shared) */
 u32  pmm_refs(u64 phys);

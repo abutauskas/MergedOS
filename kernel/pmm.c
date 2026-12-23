@@ -17,6 +17,7 @@
 #define LOW_RESERVED 0x100000ULL        /* never hand out the first 1 MiB */
 
 static u8 *bitmap;                      /* bit set = frame in use / not RAM */
+static u8 *user_map;
 static u64 nframes;
 static u64 next_hint;
 static struct pmm_stats stats;
@@ -94,11 +95,14 @@ void pmm_init(const struct boot_info *bi)
 	bitmap_bytes = (nframes + 7) / 8;
 	/* Boot loaders put modules right after the kernel: keep the bitmap clear of them. */
 	bitmap_phys = ALIGN_UP(MOS_MAX(kernel_end, bi->mod_end), PAGE_SIZE);
-	if (bitmap_phys + bitmap_bytes > top)
+	if (bitmap_phys + 2 * bitmap_bytes > top)
 		panic("not enough RAM for the frame bitmap (top=%llx)", (unsigned long long)top);
 
 	bitmap = phys_to_virt(bitmap_phys);
 	memset(bitmap, 0xFF, bitmap_bytes);
+	/* A second bitmap behind it marks the frames that are program memory. */
+	user_map = (u8 *)bitmap + bitmap_bytes;
+	memset(user_map, 0, bitmap_bytes);
 
 	/* Free every whole frame of available RAM above the low-memory hole. */
 	for (u32 i = 0; i < bi->nmmap; i++) {
@@ -119,11 +123,11 @@ void pmm_init(const struct boot_info *bi)
 	stats.managed_top = top;
 
 	reserve_range(kernel_start, kernel_end, &stats.kernel_frames);
-	reserve_range(bitmap_phys, bitmap_phys + bitmap_bytes, &stats.bitmap_frames);
+	reserve_range(bitmap_phys, bitmap_phys + 2 * bitmap_bytes, &stats.bitmap_frames);
 	if (bi->mod_end)
 		reserve_range(bi->mod_start, bi->mod_end, &stats.module_frames);
 
-	next_hint = (bitmap_phys + bitmap_bytes) >> PAGE_SHIFT;
+	next_hint = (bitmap_phys + 2 * bitmap_bytes) >> PAGE_SHIFT;
 	dmap_extend(top);
 	stats.peak_used_frames = stats.usable_frames - stats.free_frames;
 }
@@ -153,6 +157,21 @@ u64 pmm_alloc(void)
 	}
 	irq_restore(flags);
 	return 0;
+}
+
+u64 pmm_alloc_user(void)
+{
+	u64 phys = pmm_alloc(), flags;
+
+	if (phys) {
+		u64 f = phys >> PAGE_SHIFT;
+
+		flags = irq_save();
+		user_map[f / 8] |= (u8)(1u << (f % 8));
+		stats.user_frames++;
+		irq_restore(flags);
+	}
+	return phys;
 }
 
 /*
@@ -233,6 +252,10 @@ void pmm_free(u64 phys)
 		panic("pmm_free: bad or double free of frame %llx", (unsigned long long)phys);
 	frame_clear(f);
 	stats.free_frames++;
+	if (user_map[f / 8] & (1u << (f % 8))) {
+		user_map[f / 8] &= (u8)~(1u << (f % 8));
+		stats.user_frames--;
+	}
 	if (f < next_hint)
 		next_hint = f;
 	irq_restore(flags);

@@ -41,6 +41,13 @@ static void data_free(u8 *p, u64 cap)
 }
 #else
 #include <mergedos/mm.h>
+static u64 data_frames;
+
+u64 ramfs_data_frames(void)
+{
+	return data_frames;
+}
+
 static void *data_alloc(u64 cap)
 {
 	u64 phys;
@@ -48,7 +55,10 @@ static void *data_alloc(u64 cap)
 	if (cap < 4096)
 		return mos_zalloc((size_t)cap);
 	phys = cap == 4096 ? pmm_alloc() : pmm_alloc_contig(cap >> 12);
-	return phys ? phys_to_virt(phys) : NULL;
+	if (!phys)
+		return NULL;
+	data_frames += cap >> 12;
+	return phys_to_virt(phys);
 }
 static void data_free(u8 *p, u64 cap)
 {
@@ -56,8 +66,10 @@ static void data_free(u8 *p, u64 cap)
 		return;
 	if (cap < 4096)
 		mos_free(p);
-	else
+	else {
 		pmm_free_contig((u64)p - DMAP_BASE, cap >> 12);
+		data_frames -= cap >> 12;
+	}
 }
 #endif
 
