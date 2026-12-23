@@ -77,6 +77,9 @@ struct abi_personality_ops {
 	void (*encode)(struct syscall_frame *f, const struct abi_call *c, long ret);
 };
 
+/* Kernel-only Linux calls (kernel/lxsys.c), consulted before the portable table. */
+const struct abi_sysent *lx_ext_lookup(u64 nr);
+
 extern const struct abi_personality_ops abi_linux_ops;
 extern const struct abi_personality_ops abi_freebsd_ops;
 extern const struct abi_personality_ops abi_xnu_ops;

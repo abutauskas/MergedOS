@@ -37,5 +37,6 @@ bool cpu_nx_enabled(void);
 void cpu_set_rsp0(u64 top);             /* TSS: kernel stack for ring-3 interrupts */
 
 void trap_handler(struct trap_frame *tf);
+void ia32_syscall(struct trap_frame *tf);        /* INT 0x80 from 32-bit code (kernel/ia32.c) */
 
 #endif /* MERGEDOS_CPU_H */

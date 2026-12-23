@@ -385,11 +385,12 @@ int net_selftest(void)
 	int bad = net_selftest_run();
 
 	if (net_present) {
-		kprintf("[net] in use: %llu KiB of frames (NIC rings and buffers, netd stack, socket buffers)\n",
-			(unsigned long long)(before - net_free_frames()) * 4);
+		/* Machine-wide counts: other work freeing frames meanwhile can make them negative. */
+		kprintf("[net] in use: %lld KiB of frames (NIC rings and buffers, netd stack, socket buffers)\n",
+			((long long)before - (long long)net_free_frames()) * 4);
 		net_shutdown();
-		kprintf("[net] adapter released after the self-test: %llu KiB in use\n",
-			(unsigned long long)(before - net_free_frames()) * 4);
+		kprintf("[net] adapter released after the self-test: %lld KiB in use\n",
+			((long long)before - (long long)net_free_frames()) * 4);
 	}
 	return bad;
 }

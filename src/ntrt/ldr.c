@@ -358,6 +358,8 @@ static NTSTATUS map_file(const char *path, u64 *out_base, u32 *out_size)
 	void *base = NULL;
 	NTSTATUS st = STATUS_INVALID_IMAGE_FORMAT;
 
+	*out_base = 0;                  /* defined on every path, set for real on success */
+	*out_size = 0;
 	if (fd < 0)
 		return STATUS_DLL_NOT_FOUND;
 	n = read_at(fd, 0, hdr, sizeof(hdr));

@@ -9,6 +9,7 @@
 #include <mergedos/sched.h>
 #include <mergedos/task.h>
 #include <mergedos/vfs.h>
+#include <mergedos/lxsys.h>
 
 #define A(i) (c->arg[i])
 #define TASK (ctx->task)

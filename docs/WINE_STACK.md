@@ -53,10 +53,26 @@ dirfds, symlinks, /dev and /proc/self files, 1024 descriptors.
 
 Result: `wine64 cmd.exe /c echo hi` runs and prints `hi` in the boot self-test
 (512 MiB run; counted as a real pass when the module is present). Sequence:
-`wine64 --version`, `wine64 wineboot --init` (creates the prefix: `wineserver64`
-as a separate process, `services.exe`, `rundll32` running wine.inf), a copy of
-`zlib1.dll` into the prefix's system32 (user32 imports it; wine.inf does not
-list it), then `wine64 cmd.exe /c echo hi`.
+`zlib1.dll` placed in the new prefix's system32 (and syswow64) by the kernel
+(`vfs_install_file`), `wine64 --version`, `wine64 wineboot --init` (creates the
+prefix: `wineserver64` as a separate process, `services.exe`, `rundll32`
+running wine.inf; must exit 0 and report the configuration as updated), then
+`wine64 cmd.exe /c echo hi`.
+
+Exit status 53 from a Wine process is 0xc0000135, STATUS_DLL_NOT_FOUND,
+truncated to 8 bits by `exit_group` (the trace shows `exit_group(0xc0000135)`).
+Debian's user32, wininet and dbghelp import `zlib1.dll` from libz-mingw-w64,
+which is not a Wine builtin: Wine looks for it in its builtin directory only
+while it bootstraps a prefix; afterwards only the Windows load path (system32,
+system, windows, cwd, PATH) is searched, and wine.inf's fake-DLL list does not
+copy it there. wineboot loads user32 after it has populated system32, so
+without the file in place first, wineboot and then every program importing
+user32 (cmd.exe) end with that status and print nothing. An earlier version of
+the test copied the file with the host's `/bin/busybox` after wineboot; on a
+build host without busybox the copy silently did nothing.
+"Wine cannot find the FreeType font library" is printed once per process that
+initialises fonts: the module carries no libfreetype, Wine then runs without
+TrueType fonts, which console programs do not need.
 
 What the earlier `user32.dll.CreateDialogParamW` failure was: not the kernel.
 user32 imports `zlib1.dll` (Debian's libz-mingw-w64), which was missing from
@@ -131,5 +147,5 @@ Wine boot self-test runs `src/guest/win32_hello.exe` (built with
 32-bit `syswow64\cmd.exe /c echo hi32`.
 
 Not done: `modify_ldt`, 32-bit ELF processes, `sysenter`/`syscall` from 32-bit
-code (Wine never issues them), Wine's `wineboot` still needs `zlib1.dll`
-copied into `syswow64` by the test (not in wine.inf's list).
+code (Wine never issues them), the prefix still needs the 32-bit `zlib1.dll`
+placed in `syswow64` before wineboot (not in wine.inf's list).

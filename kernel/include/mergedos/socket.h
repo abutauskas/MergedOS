@@ -56,6 +56,7 @@ struct socket {
 	struct file *file;              /* the descriptor object, not referenced */
 };
 
+void socket_init(void);                 /* the socket file type and AF_UNIX, from vfs_init() */
 void sock_register(const struct sock_ops *ops);
 /* A connected pair for socketpair() (family-specific, optional). */
 long unix_socketpair(struct socket *a, struct socket *b);

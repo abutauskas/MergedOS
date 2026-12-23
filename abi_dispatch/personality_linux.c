@@ -715,8 +715,6 @@ static void linux_decode(const struct syscall_frame *f, struct abi_call *c)
 	c->usp = f->rsp;
 }
 
-const struct abi_sysent *lx_ext_lookup(u64 nr);
-
 static const struct abi_sysent *linux_lookup(const struct abi_call *c)
 {
 	const struct abi_sysent *e = lx_ext_lookup(c->nr);

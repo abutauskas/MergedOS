@@ -396,9 +396,12 @@ API void exc_raise(struct exc_record *rec, u64 b, u64 c, u64 d, u8 *ctx)
 	u8 cur[CX_SIZE] __attribute__((aligned(16)));
 	u8 pre[CX_SIZE] __attribute__((aligned(16)));
 	u64 stack_lo = *(u64 *)(nt_teb() + 0x10), stack_hi = *(u64 *)(nt_teb() + 8);
-	bool first = true;
+	struct exc_record nr;
+	bool first;
 
 	(void)b; (void)c; (void)d;
+restart:
+	first = true;
 	if (!rec->address)
 		rec->address = (void *)R64(ctx, CX_RIP);
 	memcpy(cur, ctx, CX_SIZE);
@@ -424,10 +427,15 @@ API void exc_raise(struct exc_record *rec, u64 b, u64 c, u64 d, u8 *ctx)
 
 			if (r == 0) {
 				if (rec->flags & EXC_NONCONTINUABLE) {
-					struct exc_record nr = { STATUS_NONCONTINUABLE_EXCEPTION,
-								 EXC_NONCONTINUABLE, rec, rec->address, 0, { 0 } };
-
-					exc_raise(&nr, 0, 0, 0, ctx);
+					/* Continuing is not allowed: dispatch a new exception for that,
+					 * chained to this one, from the original context (once: a
+					 * handler continuing that one again re-dispatches it). */
+					if (rec != &nr)
+						nr = (struct exc_record){ STATUS_NONCONTINUABLE_EXCEPTION,
+									  EXC_NONCONTINUABLE, rec, rec->address,
+									  0, { 0 } };
+					rec = &nr;
+					goto restart;
 				}
 				RtlRestoreContext(ctx, rec);
 			}

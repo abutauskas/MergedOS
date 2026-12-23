@@ -35,7 +35,6 @@ struct ntrt_params *rt_params;
 static u8 teb[0x1840] __attribute__((aligned(4096)));
 static u8 peb[0x400] __attribute__((aligned(16)));
 static u8 proc_params[0x400] __attribute__((aligned(16)));
-static void *tls_array[1];
 #define TEB_STACK_BASE   0x08
 #define TEB_STACK_LIMIT  0x10
 #define TEB_SELF         0x30
@@ -311,34 +310,6 @@ void *rt_realloc(void *p, size_t n)
 }
 
 /* ---- start-up ---------------------------------------------------------------- */
-
-typedef API void (*tls_callback)(void *base, u32 reason, void *reserved);
-
-/* Static TLS: the image's template, and its callbacks, as the Windows loader does. */
-static void tls_init(u64 base)
-{
-	u32 lfanew = *(u32 *)(base + 0x3C);
-	u8 *opt = (u8 *)base + lfanew + 24;
-	u32 rva = *(u32 *)(opt + 112 + 9 * 8), size = *(u32 *)(opt + 112 + 9 * 8 + 4);
-	u64 *dir;
-
-	if (*(u32 *)(opt + 108) <= 9 || !rva || size < 40)
-		return;
-	dir = (u64 *)(base + rva);
-	if (dir[1] >= dir[0]) {
-		size_t raw = dir[1] - dir[0], zero = *(u32 *)&dir[4];
-		u8 *blk = rt_alloc(raw + zero + 16);
-
-		if (blk)
-			memcpy(blk, (void *)dir[0], raw);
-		tls_array[0] = blk;
-		FIELD(teb, TEB_TLS_POINTER, void *) = tls_array;
-		if (dir[2])
-			*(u32 *)dir[2] = 0;
-	}
-	for (tls_callback *cb = (tls_callback *)dir[3]; cb && *cb; cb++)
-		(*cb)((void *)base, 1 /* DLL_PROCESS_ATTACH */, NULL);
-}
 
 static void set_ustr(u8 *at, const wchar *s)
 {

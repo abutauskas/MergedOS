@@ -2039,7 +2039,7 @@ static void ustr_set(u8 *at, const wchar *s, size_t cap_chars)
 	UNICODE_STRING *u = (UNICODE_STRING *)at;
 
 	u->len = (u16)(rt_wcslen(s) * 2);
-	u->max = (u16)(cap_chars ? cap_chars * 2 : u->len + 2);
+	u->max = (u16)(cap_chars ? cap_chars * 2 : (size_t)u->len + 2);
 	u->buf = (wchar *)s;
 }
 

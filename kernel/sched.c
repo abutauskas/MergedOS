@@ -394,8 +394,13 @@ void sched_print(void)
 /* ---- self-test ---------------------------------------------------------------- */
 
 static volatile u64 work[2];
+static volatile bool spun[2];
 
-/* Never yields, never sleeps: only preemption can take the CPU away from it. */
+/*
+ * Never yields, never sleeps: only preemption can take the CPU away from it.
+ * It reports its own completion: a thread slot can be reused by another
+ * thread as soon as it is free, so its id alone cannot tell whether it ended.
+ */
 static void spinner(void *arg)
 {
 	volatile u64 *counter = arg;
@@ -403,6 +408,7 @@ static void spinner(void *arg)
 
 	while (ticks < end)
 		(*counter)++;
+	spun[counter == &work[1]] = true;
 }
 
 int sched_selftest(void)
@@ -420,10 +426,11 @@ int sched_selftest(void)
 
 	/* 2. Two CPU hogs plus this thread: all three must make progress. */
 	work[0] = work[1] = 0;
+	spun[0] = spun[1] = false;
 	a = thread_create(spinner, (void *)&work[0], "spin-a");
 	b = thread_create(spinner, (void *)&work[1], "spin-b");
 	thread_sleep_ms(600);
-	bad += a < 0 || b < 0 || thread_alive(a) || thread_alive(b);
+	bad += a < 0 || b < 0 || !spun[0] || !spun[1];
 	bad += !work[0] || !work[1] || work[0] > work[1] * 4 || work[1] > work[0] * 4;
 
 	/* 3. A user program that never returns to the kernel is stopped by the timer. */
@@ -433,8 +440,9 @@ int sched_selftest(void)
 		bad++;
 	task_set_tick_limit(TASK_DEFAULT_TICK_LIMIT);
 
-	kprintf("[sched] timer %llu ticks in 200 ms; preempted hogs ran %llu / %llu loops; "
+	kprintf("[sched] timer %llu ticks in 200 ms; preempted hogs ran %llu / %llu loops%s; "
 		"runaway task exit %d: %s\n", (unsigned long long)dt, (unsigned long long)work[0],
-		(unsigned long long)work[1], rep.exit_code, bad ? "FAILED" : "ok");
+		(unsigned long long)work[1], spun[0] && spun[1] ? "" : " (unfinished)", rep.exit_code,
+		bad ? "FAILED" : "ok");
 	return bad;
 }

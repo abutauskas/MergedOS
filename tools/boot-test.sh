@@ -53,7 +53,9 @@ for mem in "$@"; do
 		footprint=$(sed -n 's/.*kernel footprint: \([0-9]* KiB\).*/\1/p' "$LOG" | tail -n 1)
 		desktop=$(sed -n 's/^ *selected: //p' "$LOG" | tail -n 1)
 		echo "boot-test: ${mem} MiB  PASS  (kernel footprint ${footprint}; desktop: ${desktop})"
-		grep '^\[net\]' "$LOG" | sed 's/^/boot-test:   /' 
+		grep '^\[net\]' "$LOG" | sed 's/^/boot-test:   /'
+		# The Wine checks with what the Windows programs printed (hi, hi32, win32: ...).
+		tr -d '\r' <"$LOG" | grep -E '^\[wine\]|^hi(32)?$|^win32: ' | grep -v 'RAM in use' | sed 's/^/boot-test:   /'
 	else
 		echo "boot-test: ${mem} MiB  FAIL  (qemu exit ${rc}); last lines of the log:"
 		tail -n 25 "$LOG"

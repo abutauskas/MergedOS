@@ -1608,8 +1608,6 @@ EXPORT(RtlExpandEnvironmentStrings_U);
 
 /* ---- heaps: one allocator behind every handle ------------------------------------- */
 
-static u8 heap_dummy[64];
-
 static API void *w_RtlCreateHeap(u32 flags, void *base, size_t res, size_t commit, void *lock,
 				 void *params)
 {
@@ -1754,11 +1752,6 @@ static API u8 w_RtlSetUserValueHeap(void *heap, u32 flags, void *p, void *val)
 	return 1;
 }
 EXPORT(RtlSetUserValueHeap);
-
-void *rtl_process_heap(void)
-{
-	return heap_dummy;
-}
 
 /* ---- bitmaps (RTL_BITMAP: size in bits, buffer of ULONGs) ------------------------- */
 

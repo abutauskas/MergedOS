@@ -109,6 +109,8 @@ void fd_fork(struct task *child, const struct task *parent);
 
 /* Load a whole executable: ramdisk data or a ramfs file's buffer. */
 int  vfs_image(const char *path, const u8 **data, size_t *size);
+/* Copy a file to a writable mount, creating its parent directories (kernel-side `cp`). */
+int  vfs_install_file(const char *src, const char *dst);
 
 /* Bytes of an open file for mmap (see kernel/vfs.c). */
 long vfs_mmap_source(struct task *t, int fd, u64 offset, const u8 **data, bool *immutable);

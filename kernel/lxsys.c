@@ -10,6 +10,7 @@
 #include <mergedos/sched.h>
 #include <mergedos/task.h>
 #include <mergedos/vfs.h>
+#include <mergedos/lxsys.h>
 
 #define A(i) (c->arg[i])
 #define TASK (ctx->task)
@@ -341,15 +342,21 @@ LXFN(x_prlimit)
 LXFN(x_sysinfo)
 {
 	struct pmm_stats st;
-	u64 si[14] = { 0 };
+	u8 si[112] = { 0 };     /* struct sysinfo, x86-64 layout */
+	u64 uptime, total, freeb;
+	u16 procs = 1;
+	u32 unit = 1;
 
 	pmm_get_stats(&st);
-	si[0] = msys_clock_ns() / 1000000000ULL;
-	si[4] = st.usable_frames * 4096;
-	si[5] = st.free_frames * 4096;
-	((u32 *)&si[10])[0] = 1;
-	((u32 *)&si[11])[0] = 4096;
-	return uaccess_copy_out(TASK, A(0), si, 112) ? -MERR_FAULT : 0;
+	uptime = msys_clock_ns() / 1000000000ULL;
+	total = (u64)st.usable_frames * 4096;
+	freeb = (u64)st.free_frames * 4096;
+	memcpy(si + 0, &uptime, 8);
+	memcpy(si + 32, &total, 8);     /* totalram */
+	memcpy(si + 40, &freeb, 8);     /* freeram */
+	memcpy(si + 80, &procs, 2);
+	memcpy(si + 104, &unit, 4);     /* mem_unit: the sizes above are in bytes */
+	return uaccess_copy_out(TASK, A(0), si, sizeof(si)) ? -MERR_FAULT : 0;
 }
 
 LXFN(x_sigaltstack) { return task_sigaltstack(TASK, A(0), A(1)); }
@@ -414,32 +421,6 @@ LXFN(x_getrusage)
 
 	return uaccess_copy_out(TASK, A(1), ru, sizeof(ru)) ? -MERR_FAULT : 0;
 }
-
-long lx_socket(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_socketpair(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_bind(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_listen(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_accept(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_accept4(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_connect(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_shutdown(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_getsockname(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_getpeername(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_setsockopt(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_getsockopt(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_sendmsg(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_sendto(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_recvfrom(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_recvmsg(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_sendmmsg(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_poll(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_ppoll(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_select(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_pselect6(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_epoll_create(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_epoll_ctl(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_epoll_wait(struct abi_ctx *ctx, const struct abi_call *c);
-long lx_eventfd(struct abi_ctx *ctx, const struct abi_call *c);
 
 #define X(n, f) [n] = { f, #f }
 static const struct abi_sysent ext[512] = {

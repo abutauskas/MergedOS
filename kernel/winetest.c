@@ -12,9 +12,7 @@
 #include <mergedos/task.h>
 #include <mergedos/vfs.h>
 #include <mergedos/sched.h>
-
-extern const char *lx_trace_name;
-extern int lx_trace_pid;
+#include <mergedos/lxsys.h>
 
 int wine_boot_check(void)
 {
@@ -30,7 +28,7 @@ int wine_boot_check(void)
 		const char *expect;
 	} runs[] = {
 		{ { "wine64", "--version", NULL }, "wine-9" },
-		{ { "wine64", "wineboot", "--init", NULL }, "" },
+		{ { "wine64", "wineboot", "--init", NULL }, "has been updated" },     /* prefix creation */
 		{ { "wine64", "cmd.exe", "/c", "echo", "hi", NULL }, "\nhi" },
 		{ { "wine64", "c:\\win32_hello.exe", NULL }, "pointer size 4, 6*7=42" },   /* WoW64 */
 		{ { "wine64", "c:\\windows\\syswow64\\cmd.exe", "/c", "echo", "hi32", NULL }, "hi32" },
@@ -59,6 +57,22 @@ int wine_boot_check(void)
 	bool have32 = !initrd_find("bin/win32_hello.exe", &img, &len) && len &&
 		      !initrd_find("usr/lib/x86_64-linux-gnu/wine/i386-windows/kernel32.dll", &img, &len);
 
+	/*
+	 * Debian's user32 (and wininet, dbghelp, ...) import zlib1.dll from
+	 * libz-mingw-w64, which is not a Wine builtin: once the prefix exists the
+	 * loader searches only the Windows load path, where nothing provides it, and
+	 * the import fails with STATUS_DLL_NOT_FOUND (exit status 0xc0000135, seen
+	 * as 53). wineboot itself loads user32 after it has populated system32, so
+	 * the library goes into the new prefix before wineboot runs.
+	 */
+	if (vfs_install_file("/usr/lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll",
+			     "/home/user/.wine/drive_c/windows/system32/zlib1.dll") ||
+	    (have32 && vfs_install_file("/usr/lib/x86_64-linux-gnu/wine/i386-windows/zlib1.dll",
+					"/home/user/.wine/drive_c/windows/syswow64/zlib1.dll"))) {
+		kprintf("[wine]   cannot install zlib1.dll into the prefix  FAILED\n");
+		return 1;
+	}
+
 	for (unsigned i = 0; i < ARRAY_SIZE(runs); i++) {
 		struct exec_report rep = { 0 };
 		char *tee = kzalloc(4096);
@@ -68,25 +82,12 @@ int wine_boot_check(void)
 			kfree(tee);
 			break;
 		}
-		if (i == 3) {   /* wow64: user32 imports zlib1.dll, which wine.inf's fake-DLL list lacks */
-			static const char *const cp[] = { "busybox", "cp",
-				"/usr/lib/x86_64-linux-gnu/wine/i386-windows/zlib1.dll",
-				"/home/user/.wine/drive_c/windows/syswow64/zlib1.dll", NULL };
-			struct exec_report er = { 0 };
-
-			task_exec_argv("/bin/busybox", cp, env, &er);
-		}
 		if (i == 3 && boot_cmdline_get("lxtrace32", NULL, 0)) {
 			vfs_debug = true;
 			lx_trace_name = "wine64";
 		}
-		if (i == 3) {   /* a 32-bit PE from the ramdisk into the prefix's C: drive */
-			static const char *const cp[] = { "busybox", "cp", "/bin/win32_hello.exe",
-				"/home/user/.wine/drive_c/win32_hello.exe", NULL };
-			struct exec_report er = { 0 };
-
-			task_exec_argv("/bin/busybox", cp, env, &er);
-		}
+		if (i == 3 && vfs_install_file("/bin/win32_hello.exe", "/home/user/.wine/drive_c/win32_hello.exe"))
+			kprintf("[wine]   cannot copy win32_hello.exe into the prefix\n");
 		int rc;
 		bool ok;
 
@@ -98,8 +99,6 @@ int wine_boot_check(void)
 		      (tee && mos_memstr(tee, strlen(tee), runs[i].expect)));
 		kfree(tee);
 
-		if (i == 1)
-			ok = true;      /* prefix creation: only its effect matters */
 		struct pmm_stats st;
 
 		pmm_get_stats(&st);
@@ -115,14 +114,6 @@ int wine_boot_check(void)
 		failures += !ok;
 		if (!ok)
 			break;
-		if (i == 1) {   /* the prefix exists now: zlib1.dll (a Debian dependency of user32) is not in wine.inf's list */
-			static const char *const cp[] = { "busybox", "cp",
-				"/usr/lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll",
-				"/home/user/.wine/drive_c/windows/system32/zlib1.dll", NULL };
-			struct exec_report er = { 0 };
-
-			task_exec_argv("/bin/busybox", cp, env, &er);
-		}
 	}
 	if (failures && boot_cmdline_get("lxtrace", NULL, 0)) {      /* show what the prefix looks like */
 		static const char *const ls[] = { "busybox", "ls", "-la", "/home/user/.wine/drive_c/windows/system32", NULL };

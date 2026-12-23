@@ -18,6 +18,7 @@
 #include <mergedos/mm.h>
 #include <mergedos/task.h>
 #include <mergedos/vfs.h>
+#include <mergedos/socket.h>
 
 #define PATH_MAX_LEN 256
 #define S_ISDIR_MODE(m) (((m) & S_IFMT) == S_IFDIR)
@@ -52,8 +53,6 @@ void vfs_init(void)
 	}
 	socket_init();
 }
-
-void socket_init(void);                 /* kernel/socket.c */
 
 static char *kstrdup(const char *s)
 {
@@ -980,6 +979,57 @@ int vfs_image(const char *path, const u8 **data, size_t *size)
 	default:
 		return -MERR_ISDIR;
 	}
+}
+
+/* Create a missing directory or regular file on a writable mount; `canon` is resolved. */
+static long kernel_create(const char *canon, bool dir, struct rnode **out)
+{
+	struct loc l;
+	long rc;
+
+	locate(canon, &l);
+	if (l.kind == L_RAMFS) {
+		if (l.node->dir != dir)
+			return dir ? -MERR_NOTDIR : -MERR_ISDIR;
+		*out = l.node;
+		return 0;
+	}
+	if (l.kind != L_NONE)
+		return dir && (l.kind == L_TAR_DIR || l.kind == L_VIRT) ? 0 : -MERR_ACCES;  /* e.g. /home */
+	if (!l.root)
+		return -MERR_ACCES;             /* the ramdisk cannot be written */
+	rc = ramfs_create(l.root, l.rest, dir, true, out);
+	if (!rc) {
+		(*out)->mode = dir ? 0755 : 0644;
+		(*out)->atime = (*out)->mtime = (*out)->ctime = msys_clock_ns();
+	}
+	return rc;
+}
+
+int vfs_install_file(const char *src, const char *dst)
+{
+	char canon[PATH_MAX_LEN];
+	const u8 *data;
+	size_t size;
+	struct rnode *n = NULL;
+	long rc = vfs_image(src, &data, &size);
+
+	if (!rc)
+		rc = kernel_path(dst, canon);
+	for (size_t i = 1; !rc && canon[i]; i++) {      /* parent directories, outermost first */
+		if (canon[i] != '/')
+			continue;
+		canon[i] = '\0';
+		rc = kernel_create(canon, true, &n);
+		canon[i] = '/';
+	}
+	if (!rc)
+		rc = kernel_create(canon, false, &n);
+	if (!rc)
+		rc = ramfs_truncate(n, 0);
+	if (!rc && ramfs_write(n, 0, data, size) != (long)size)
+		rc = -MERR_NOMEM;
+	return (int)rc;
 }
 
 /* ---- terminal input ----------------------------------------------------------- */

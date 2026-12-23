@@ -8,6 +8,7 @@
 #include <mergedos/task.h>
 #include <mergedos/vfs.h>
 #include <mergedos/socket.h>
+#include <mergedos/lxsys.h>
 
 #define AF_UNIX 1
 #define SOL_SOCKET 1

@@ -50,6 +50,7 @@ u32  pmm_refs(u64 phys);
 u64  pmm_alloc_contig(u64 n);       /* n contiguous zeroed frames, 0 on OOM  */
 void pmm_free_contig(u64 phys, u64 n);
 void pmm_get_stats(struct pmm_stats *out);
+u32  pmm_ref_entries(void);          /* frames with more than one owner */
 
 /* ---- Virtual memory (vmm.c) --------------------------------------------- */
 

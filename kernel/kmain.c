@@ -34,9 +34,6 @@
 #include "de_selector/de_selector.h"
 
 void kmain(u32 mb_magic, u32 mb_info);
-u32 pmm_ref_entries(void);
-int wine_boot_check(void);
-int lxtest_boot_check(void);              /* kernel/winetest.c */
 
 static struct hw_profile hw;
 static struct install_config install = { .desktop = DESKTOP_AUTO };
@@ -298,9 +295,9 @@ static int abi_boot_check(void)
 			const char *path, *expect, *missing_note;
 			const char *const *argv;
 		} nt_progs[] = {
-			{ "bin/win_hello.exe", "RtlGetVersion 10.0.22631", "built without MinGW-w64" },
-			{ "bin/wine/hostname.exe", "MERGEDOS", NULL },
-			{ "bin/wine/whoami.exe", "MERGEDOS\\user", NULL },
+			{ "bin/win_hello.exe", "RtlGetVersion 10.0.22631", "built without MinGW-w64", NULL },
+			{ "bin/wine/hostname.exe", "MERGEDOS", NULL, NULL },
+			{ "bin/wine/whoami.exe", "MERGEDOS\\user", NULL, NULL },
 			{ "windows/system32/cmd.exe", "cmd-says-hi", NULL,
 			  cmd_args },
 			{ "windows/system32/reg.exe", "completed successfully", NULL, reg_add },

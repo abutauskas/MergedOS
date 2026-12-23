@@ -128,6 +128,10 @@ struct exec_report {
 int task_exec(const char *name, const void *image, size_t len, struct exec_report *rep);
 int task_exec_args(const char *name, const void *image, size_t len, const char *const *argv,
 		   struct exec_report *rep);
+/* Boot checks of the Linux personality (kernel/winetest.c): failures, 0 = all passed. */
+int lxtest_boot_check(void);             /* lxtest: the kernel interfaces Wine uses */
+int wine_boot_check(void);               /* Wine's loader, wineserver, cmd.exe (needs the module) */
+
 /* Same, for a program in the VFS with its own argv and environment (NULL-terminated). */
 int task_exec_argv(const char *path, const char *const argv[], const char *const envp[],
 		   struct exec_report *rep);
