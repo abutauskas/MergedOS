@@ -29,7 +29,7 @@ int wine_boot_check(void)
 	} runs[] = {
 		{ { "wine64", "--version", NULL }, "wine-9" },
 		{ { "wine64", "wineboot", "--init", NULL }, "has been updated" },     /* prefix creation */
-		{ { "wine64", "cmd.exe", "/c", "echo", "hi", NULL }, "\nhi" },
+		{ { "wine64", "cmd.exe", "/c", "echo", "hi", NULL }, "hi\r\n" },
 		{ { "wine64", "c:\\win32_hello.exe", NULL }, "pointer size 4, 6*7=42" },   /* WoW64 */
 		{ { "wine64", "c:\\windows\\syswow64\\cmd.exe", "/c", "echo", "hi32", NULL }, "hi32" },
 	};

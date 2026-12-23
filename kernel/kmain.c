@@ -357,7 +357,13 @@ static int abi_boot_check(void)
 		failures++;
 	}
 	failures += lxtest_boot_check();
-	/* Wine's own Linux stack (needs its module and RAM; see docs/WINE_STACK.md). */
+	/*
+	 * Wine's own Linux stack (needs its module and RAM; see docs/WINE_STACK.md).
+	 * It takes minutes, so only the self-test runs it: an ordinary boot goes
+	 * straight to the desktop, where `wine` starts programs.
+	 */
+	if (!boot_cmdline_get("selftest", NULL, 0))
+		return failures;
 	if (after.usable_frames * 4 >= 400 * 1024)
 		failures += wine_boot_check();
 	else
