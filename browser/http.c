@@ -205,7 +205,7 @@ int br_http_request(const struct br_url *u, char *out, size_t cap)
 	char port[8] = "";
 	int n;
 
-	if (u->port != 80)
+	if (u->port != (u->scheme == BR_HTTPS ? 443 : 80))
 		mos_snprintf(port, sizeof(port), ":%u", u->port);
 	n = mos_snprintf(out, cap,
 			 "GET %s HTTP/1.1\r\nHost: %s%s\r\nUser-Agent: PocketWeb/1\r\n"

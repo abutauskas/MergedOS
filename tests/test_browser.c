@@ -7,6 +7,7 @@
 #include "tests/test.h"
 #include "browser/browser.h"
 #include "de_selector/de_selector.h"
+#include "installer/drbg.h"
 #include "ui/ui.h"
 
 static u32 rnd_state = 0x1234567;
@@ -502,8 +503,9 @@ static void test_window(void)
 	CHECK_EQ(images, 1);
 	click_link(b, "local");                                  /* refused: web to file */
 	CHECK_STR(br_url(b), "http://127.0.0.1:8000/page");
-	click_link(b, "secure");
-	CHECK_STR(br_title(b), "Secure page not supported");
+	click_link(b, "secure");                                 /* this host has no TLS */
+	run_until_idle(b);
+	CHECK_STR(br_title(b), "Secure connection failed");
 	br_back(b);
 	run_until_idle(b);
 	click_link(b, "go");
@@ -561,6 +563,126 @@ static void test_window(void)
 	free(mem);
 }
 
+/* ---- https: the browser's side of the TLS helper (webtls.h frames) ----------- */
+
+static u8 tls_out[2048];
+static size_t tls_len, tls_off;
+static char tls_log[1024];
+static int tls_open_now;
+
+static void tls_frame(int type, const char *data)
+{
+	const size_t n = strlen(data);
+
+	tls_out[tls_len++] = (u8)type;
+	tls_out[tls_len++] = (u8)n;
+	tls_out[tls_len++] = (u8)(n >> 8);
+	memcpy(tls_out + tls_len, data, n);
+	tls_len += n;
+}
+
+static const char *tls_open(void *ctx, u32 ip, u16 port, const char *host, const char *request)
+{
+	char path[64] = "", line[160];
+
+	(void)ctx;
+	CHECK_EQ(ip, IP4(127, 0, 0, 1));
+	CHECK_STR(host, "127.0.0.1");
+	CHECK(strstr(request, port == 443 ? "Host: 127.0.0.1\r\n" : "Host: 127.0.0.1:8443\r\n") != NULL);
+	CHECK(!tls_open_now++);
+	(void)sscanf(request, "GET %63s", path);
+	snprintf(line, sizeof(line), "[%u%s]", port, path);
+	strncat(tls_log, line, sizeof(tls_log) - strlen(tls_log) - 1);
+	tls_len = tls_off = 0;
+	if (!strcmp(path, "/")) {
+		tls_frame('D', "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Sealed</title>");
+		tls_frame('D', "<img src=/a.png><img src=http://127.0.0.1:8000/p.png><a href=/x>x</a>");
+		tls_frame('C', "");
+	} else if (!strcmp(path, "/moved")) {
+		tls_frame('D', "HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1/\r\n\r\n");
+	} else if (!strcmp(path, "/down")) {
+		tls_frame('D', "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:8000/two\r\n\r\n");
+	} else if (!strcmp(path, "/bad")) {
+		tls_frame('E', "the site's certificate has <expired>");
+	} else if (!strcmp(path, "/cut")) {
+		tls_frame('D', "HTTP/1.1 200 OK\r\n\r\nhalf a pa");     /* no 'C' */
+	} else {
+		tls_frame('D', "HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n");
+	}
+	return NULL;
+}
+
+static long tls_read(void *ctx, u8 *buf, size_t cap)
+{
+	const size_t n = MOS_MIN(MOS_MIN(cap, (size_t)(1 + rnd(9))), tls_len - tls_off);
+
+	(void)ctx;
+	memcpy(buf, tls_out + tls_off, n);
+	tls_off += n;
+	return (long)n;
+}
+
+static void tls_close(void *ctx)
+{
+	(void)ctx;
+	tls_open_now--;
+}
+
+static void test_https(void)
+{
+	static struct br_host host;
+	struct browser *b;
+	void *mem = aligned_alloc(16, BR_ARENA_SIZE);
+	const int before = requests;
+
+	ns_init(&ns, NULL);
+	host.net.ns = &ns;
+	host.net.secure_open = tls_open;
+	host.net.secure_read = tls_read;
+	host.net.secure_close = tls_close;
+	b = br_init(mem, BR_ARENA_SIZE, &host, 1);
+	br_go(b, "https://127.0.0.1/moved");
+	run_until_idle(b);
+	CHECK_STR(br_url(b), "https://127.0.0.1/");
+	CHECK_STR(br_title(b), "Sealed");
+	/* The https image was asked for over TLS; the http one not at all. */
+	CHECK_STR(tls_log, "[443/moved][443/][443/a.png]");
+	CHECK(br_document(b)->img[1].failed);
+	br_go(b, "https://127.0.0.1:8443/down");
+	run_until_idle(b);
+	CHECK_STR(br_title(b), "Secure connection failed");
+	br_go(b, "https://127.0.0.1/bad");
+	run_until_idle(b);
+	CHECK_STR(br_title(b), "Secure connection failed");
+	br_go(b, "https://127.0.0.1/cut");
+	run_until_idle(b);
+	CHECK_STR(br_title(b), "Secure connection failed");
+	CHECK_EQ(requests, before);                             /* nothing went out in the clear */
+	CHECK_EQ(tls_open_now, 0);
+	br_close(b);
+	ns_destroy(&ns);
+	free(mem);
+}
+
+/* HMAC_DRBG against Mbed TLS 3.6.8 with the same inputs. */
+static void test_drbg(void)
+{
+	static const u8 want[40] = {
+		0xa2,0x19,0x2a,0xb2,0x83,0x67,0xfb,0x97,0xd8,0xe0,0xe4,0xf6,0x45,0x4f,0x77,0x06,0x9d,0xd4,0x12,0x36,
+		0xe4,0x9c,0xf4,0x79,0x94,0x44,0x30,0x45,0x18,0x43,0x08,0x1f,0xc6,0xf3,0xf0,0xef,0x25,0x6b,0xa3,0xf1,
+	};
+	struct hmac_drbg d;
+	u8 seed[48], out[64];
+
+	for (int i = 0; i < 48; i++)
+		seed[i] = (u8)i;
+	hmac_drbg_init(&d, seed, sizeof(seed));
+	hmac_drbg_generate(&d, out, 64, "add", 3);
+	hmac_drbg_reseed(&d, seed, 8);
+	hmac_drbg_generate(&d, out, 40, NULL, 0);
+	CHECK(!memcmp(out, want, sizeof(want)));
+}
+
 void test_browser(void)
 {
 	CHECK_STR(de_default_browser(63), "pocketweb");
@@ -571,6 +693,8 @@ void test_browser(void)
 	test_html();
 	test_fuzz();
 	test_window();
+	test_https();
+	test_drbg();
 	free(doc.tok);
 	free(doc.text);
 	free(lay.box);

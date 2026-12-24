@@ -5,6 +5,8 @@
  * desktop thread every 20 ms, so a slow server never stops the desktop.
  */
 #include <mergedos/kernel.h>
+#include <mergedos/entropy.h>
+#include <mergedos/task.h>
 #include <mergedos/console.h>
 #include <mergedos/io.h>
 #include <mergedos/mm.h>
@@ -56,6 +58,80 @@ static bool read_file(void *ctx, const char *path, u8 *buf, size_t cap, size_t *
 	return !rc;
 }
 
+/*
+ * TLS lives in ring 3: /bin/webtls does one request and writes what it
+ * decrypts into a pipe whose read end is here.
+ */
+#define WEBTLS "/bin/webtls"
+
+static struct file *tls_pipe;
+static int tls_pid;
+
+static const char *secure_open(void *ctx, u32 ip, u16 port, const char *host, const char *request)
+{
+	const u64 now = rtc_unix_time();
+	char a[12], p[8], t[24];
+	const char *argv[] = { "webtls", a, p, host, t, request, NULL };
+	const u8 *img;
+	struct file *out;
+	size_t len;
+	u64 flags;
+	int rc;
+
+	(void)ctx;
+	if (!entropy_trusted())
+		return "this computer has no trustworthy random number source (RDRAND or virtio-rng), "
+		       "so it cannot make a secure connection";
+	if (vfs_image(&WEBTLS[1], &img, &len))
+		return "this computer has no TLS support (/bin/webtls is not installed)";
+	if (!now)
+		return "the clock cannot be read, so certificates cannot be checked";
+	ksnprintf(a, sizeof(a), "%u", ip);
+	ksnprintf(p, sizeof(p), "%u", port);
+	ksnprintf(t, sizeof(t), "%llu", (unsigned long long)now);
+	flags = irq_save();
+	rc = vfs_kernel_pipe(&tls_pipe, &out);
+	if (!rc) {
+		rc = task_spawn(WEBTLS, argv, out);
+		if (rc < 0) {
+			file_put(tls_pipe);
+			tls_pipe = NULL;
+		} else {
+			tls_pid = rc;
+		}
+	}
+	irq_restore(flags);
+	return rc < 0 ? "not enough memory for a secure connection" : NULL;
+}
+
+static long secure_read(void *ctx, u8 *buf, size_t cap)
+{
+	u64 flags;
+	long n;
+
+	(void)ctx;
+	flags = irq_save();
+	n = vfs_kernel_read(tls_pipe, buf, cap);
+	irq_restore(flags);
+	if (n == -MERR_AGAIN)
+		thread_yield();         /* let the helper fill the pipe again */
+	return n;
+}
+
+static void secure_close(void *ctx)
+{
+	const u64 flags = irq_save();
+	struct task *t = task_find(tls_pid);
+
+	(void)ctx;
+	if (t)
+		task_signal(t, 9);
+	file_put(tls_pipe);
+	tls_pipe = NULL;
+	tls_pid = 0;
+	irq_restore(flags);
+}
+
 static void log_line(void *ctx, const char *msg)
 {
 	(void)ctx;
@@ -65,7 +141,8 @@ static void log_line(void *ctx, const char *msg)
 }
 
 static const struct br_host host = {
-	.net = { .ns = &net_stack, .lock = net_lock, .unlock = net_unlock, .start = net_up },
+	.net = { .ns = &net_stack, .lock = net_lock, .unlock = net_unlock, .start = net_up,
+		 .secure_open = secure_open, .secure_read = secure_read, .secure_close = secure_close },
 	.read_file = read_file,
 	.log = log_line,
 };

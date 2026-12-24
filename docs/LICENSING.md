@@ -51,6 +51,17 @@ source available from the distribution).
 | libbz2-1.0 | libbz2 | bzip2 licence (BSD-like) |
 | libbrotli1 | libbrotli | MIT |
 
+The same boot module carries Pocket Web's TLS helper, `bin/webtls`, built at
+build time (`make webtls`) and checked by SHA-256, never committed:
+
+| Component | What is used | Licence |
+|---|---|---|
+| Mbed TLS 3.6.8 (GitHub release tarball) | the client and X.509 parts, statically linked into `webtls` | Apache-2.0 OR GPL-2.0-or-later (used under Apache-2.0: ship its `LICENSE` with any image) |
+| musl (build host's `musl-dev`) | statically linked into `webtls` | MIT |
+| ca-certificates (build host) | Mozilla's CA list, converted to DER | MPL-2.0 |
+
+`webtls` is a separate ring-3 program; none of this is linked into the kernel.
+
 `make firefox` likewise downloads, checks by SHA-256 and packs
 `firefox-153.9.0esr-he7359fe_0.conda` from conda-forge (win-64): Mozilla
 Firefox, MPL-2.0, **as built by the conda-forge community, not by Mozilla**.

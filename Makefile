@@ -485,18 +485,67 @@ $(WINE_TAR): Makefile
 	@mv $@.tmp $@
 	@echo "built $@ ($$(($$(stat -c %s $@) / 1024)) KiB)"
 
+# ---- TLS for Pocket Web -------------------------------------------------------
+#
+# Mbed TLS (Apache-2.0 OR GPL-2.0-or-later) is fetched from its GitHub release,
+# checked by SHA-256, and linked with musl into one static ring-3 program,
+# /bin/webtls. Nothing from it is committed or linked into the kernel. The CA
+# certificates are the build host's ca-certificates bundle. docs/BROWSER.md.
+MBEDTLS_VER := 3.6.8
+MBEDTLS_SHA := bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+MBEDTLS_URL := https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$(MBEDTLS_VER)/mbedtls-$(MBEDTLS_VER).tar.bz2
+CA_BUNDLE   ?= /etc/ssl/certs/ca-certificates.crt
+TLS_DIR     := $(BUILD)/webtls
+TLS_SRC     := $(TLS_DIR)/mbedtls-$(MBEDTLS_VER)
+TLS_BIN     := $(TLS_DIR)/webtls
+TLS_CA      := $(TLS_DIR)/ca.der
+TLS_CFLAGS  := -std=gnu11 -Os -static -fno-pie -no-pie -ffunction-sections -fdata-sections \
+	-fno-asynchronous-unwind-tables -fcf-protection=none -I. -Isrc/webtls \
+	-DMBEDTLS_CONFIG_FILE='"webtls_config.h"'
+
+$(TLS_DIR)/mbedtls-$(MBEDTLS_VER).tar.bz2:
+	@mkdir -p $(TLS_DIR)
+	curl -fsSL -o $@.tmp $(MBEDTLS_URL)
+	echo "$(MBEDTLS_SHA)  $@.tmp" | sha256sum -c -
+	@mv $@.tmp $@
+
+# The library compiles in its own directory, the helper against its headers.
+$(TLS_BIN): $(TLS_DIR)/mbedtls-$(MBEDTLS_VER).tar.bz2 src/webtls/webtls.c src/webtls/webtls.h \
+		src/webtls/webtls_config.h
+	@rm -rf $(TLS_SRC) $(TLS_DIR)/obj && mkdir -p $(TLS_DIR)/obj
+	tar -xjf $< -C $(TLS_DIR)
+	for f in $(TLS_SRC)/library/*.c; do \
+		$(MUSL_CC) $(TLS_CFLAGS) -I$(TLS_SRC)/include -I$(TLS_SRC)/library \
+			-c "$$f" -o $(TLS_DIR)/obj/$$(basename "$$f" .c).o || exit 1; \
+	done
+	$(MUSL_CC) $(TLS_CFLAGS) $(WARNINGS) -I$(TLS_SRC)/include -s -Wl,--gc-sections \
+		-Wl,--build-id=none -Wl,-z,noexecstack -o $@ src/webtls/webtls.c $(TLS_DIR)/obj/*.o
+
+$(TLS_CA): $(CA_BUNDLE) tools/ca_bundle.py
+	@mkdir -p $(dir $@)
+	$(PYTHON) tools/ca_bundle.py $< $@
+
+.PHONY: webtls webtls-optional
+webtls: $(TLS_BIN) $(TLS_CA)
+
+# Never fails: without musl-gcc or the download, https says it is unavailable.
+webtls-optional:
+	@$(MAKE) -s webtls || { rm -f $(TLS_BIN); \
+		echo "note: TLS helper not built (needs musl-gcc and the Mbed TLS release): no https"; }
+
 # The boot module QEMU / GRUB hand to the kernel: MergedOS's ntdll runtime
 # (sys/ntrt.bin, user space, loaded per NT process) plus Wine's DLLs when
 # `make wine` has fetched them. Module frames are not kernel footprint.
 USER_TAR := $(BUILD)/boot/user.tar
 
-$(USER_TAR): $(NTRT_BIN) $(BUILD)/guest/win32_hello.exe $(BUILD)/guest/winegui.linux FORCE | wine-optional
-	@rm -rf $(BUILD)/boot/stage && mkdir -p $(BUILD)/boot/stage/sys $(BUILD)/boot/stage/windows $(BUILD)/boot/stage/bin
+$(USER_TAR): $(NTRT_BIN) $(BUILD)/guest/win32_hello.exe $(BUILD)/guest/winegui.linux FORCE | wine-optional webtls-optional
+	@rm -rf $(BUILD)/boot/stage && mkdir -p $(BUILD)/boot/stage/sys $(BUILD)/boot/stage/windows $(BUILD)/boot/stage/bin $(BUILD)/boot/stage/usr/share/webtls
 	@[ -d $(WINE_DIR)/stage/windows ] && cp -a $(WINE_DIR)/stage/windows/. $(BUILD)/boot/stage/windows/ || true
 	@cp $(NTRT_BIN) $(BUILD)/boot/stage/sys/ntrt.bin
 	@cp $(BUILD)/guest/winegui.linux $(BUILD)/boot/stage/bin/
 	@[ -s $(BUILD)/guest/win32_hello.exe ] && cp $(BUILD)/guest/win32_hello.exe $(BUILD)/boot/stage/bin/ || true   # 32-bit PE for the WoW64 check (module: not footprint)
-	@tar --format=ustar --owner=0 --group=0 -cf $@.tmp -C $(BUILD)/boot/stage sys windows bin
+	@[ ! -s $(TLS_BIN) ] || { cp $(TLS_BIN) $(BUILD)/boot/stage/bin/ && cp $(TLS_CA) $(BUILD)/boot/stage/usr/share/webtls/; }
+	@tar --format=ustar --owner=0 --group=0 -cf $@.tmp -C $(BUILD)/boot/stage sys windows bin usr
 	@mv $@.tmp $@
 
 .PHONY: FORCE

@@ -145,9 +145,18 @@ struct br_net {
 	void (*lock)(void *ctx);                /* around every stack call */
 	void (*unlock)(void *ctx);
 	void (*start)(void *ctx);               /* bring the adapter up, without waiting */
+	/*
+	 * One TLS connection, which verifies the certificate against `host` and
+	 * sends `request`. NULL: no TLS here. secure_open returns why it cannot,
+	 * or NULL; secure_read returns bytes of webtls.h frames, -MERR_AGAIN, or
+	 * 0 when there will be no more. Not under lock().
+	 */
+	const char *(*secure_open)(void *ctx, u32 ip, u16 port, const char *host, const char *request);
+	long (*secure_read)(void *ctx, u8 *buf, size_t cap);
+	void (*secure_close)(void *ctx);
 };
 
-enum br_fetch_state { BF_IDLE, BF_NET, BF_DNS, BF_CONNECT, BF_SEND, BF_RECV, BF_DONE, BF_ERROR };
+enum br_fetch_state { BF_IDLE, BF_NET, BF_DNS, BF_CONNECT, BF_SEND, BF_RECV, BF_SECURE, BF_DONE, BF_ERROR };
 struct br_fetch {
 	const struct br_net *net;
 	enum br_fetch_state state;
@@ -162,6 +171,10 @@ struct br_fetch {
 	u32 req_len, req_sent;
 	const char *error;
 	u8 in[2048];                            /* receive buffer (small stacks) */
+	bool secure;                            /* a secure_open() to close      */
+	u8 head[3];                             /* the webtls.h frame being read */
+	u32 nhead, left, nmsg;
+	char msg[120];                          /* the helper's error text       */
 };
 
 void br_fetch_start(struct br_fetch *f, const struct br_net *net, const struct br_url *u,

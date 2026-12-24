@@ -37,6 +37,7 @@ struct browser {
 	enum { LOAD_NONE, LOAD_PAGE, LOAD_IMAGE } loading;
 	u32 image;                      /* next image to load */
 	u32 pix_used;
+	bool refused_images;             /* http images on an https page */
 	int scroll, width, height;      /* window content size at the last paint */
 	bool dirty, want_scroll;
 	int pending_scroll;
@@ -47,9 +48,9 @@ static const char home_page[] =
 	"<title>Pocket Web</title><h1 align=center>Pocket Web</h1>"
 	"<p align=center>A small browser for small machines.</p><hr>"
 	"<p>Click the address bar (or press <b>g</b>), type an address and press Enter:</p>"
-	"<ul><li><tt>http://</tt> addresses<li>a file path, such as <tt>/home/samples/sample.png</tt></ul>"
+	"<ul><li><tt>http://</tt> and <tt>https://</tt> addresses<li>a file path, such as <tt>/home/samples/sample.png</tt></ul>"
 	"<p>Keys: arrows and space scroll, <b>b</b> pages up, Backspace goes back, <b>r</b> reloads.</p>"
-	"<p><font color=gray>There is no encryption (https), no JavaScript and no style sheets.</font></p>";
+	"<p><font color=gray>There is no JavaScript and there are no style sheets.</font></p>";
 
 static void say(struct browser *b, const char *msg)
 {
@@ -178,13 +179,6 @@ static void show_error(struct browser *b, const char *heading, const char *why)
 	show_status(b, heading);
 }
 
-static void https_page(struct browser *b)
-{
-	show_error(b, "Secure page not supported",
-		   "This is an https address. Pocket Web has no encryption (TLS), so it cannot "
-		   "open it. Try the http:// form of the address if the site offers one.");
-}
-
 static bool is_image(const u8 *p, size_t n)
 {
 	return (n >= 8 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8)) || (n >= 2 && p[0] == 'B' && p[1] == 'M');
@@ -228,6 +222,7 @@ static void render(struct browser *b, const u8 *data, size_t len, const char *ct
 
 	b->pix_used = 0;
 	b->image = 0;
+	b->refused_images = false;
 	if (is_image(data, len)) {
 		static const char img[] = "<center><img src=x alt=\"image\"></center>";
 
@@ -294,12 +289,9 @@ static void load(struct browser *b)
 		return;
 	}
 	/* A web page's base is set when it arrives: until then the old page's links stand. */
-	if (u.scheme != BR_HTTP)
+	if (u.scheme != BR_HTTP && u.scheme != BR_HTTPS)
 		b->base = u;
 	switch (u.scheme) {
-	case BR_HTTPS:
-		https_page(b);
-		break;
 	case BR_ABOUT:
 		render(b, (const u8 *)home_page, sizeof(home_page) - 1, "text/html", false, false, 200);
 		break;
@@ -406,7 +398,10 @@ static void next_image(struct browser *b)
 		size_t len;
 
 		if (!br_url_parse(&u, &b->base, b->doc.text + im->src)) {
-			if (u.scheme == BR_HTTP) {
+			/* A secure page loads nothing that can be read or changed on the way. */
+			if (u.scheme == BR_HTTP && b->base.scheme == BR_HTTPS) {
+				b->refused_images = true;
+			} else if (u.scheme == BR_HTTP || u.scheme == BR_HTTPS) {
 				br_fetch_start(&b->fetch, &b->host.net, &u, b->body, BR_BODY_MAX, b->now);
 				return;
 			}
@@ -420,6 +415,11 @@ static void next_image(struct browser *b)
 		}
 		im->failed = 1;
 		b->image++;
+	}
+	if (b->refused_images) {
+		b->refused_images = false;
+		say(b, "unencrypted images on a secure page were not loaded");
+		show_status(b, "Unencrypted (http) images were not loaded.");
 	}
 	b->loading = LOAD_NONE;
 	b->dirty = true;
@@ -442,10 +442,9 @@ bool br_pump(struct browser *b, u64 now)
 			set_url(b, &f->url);
 			if (s == BF_DONE) {
 				render(b, r->body, r->len, r->ctype, r->latin1, r->truncated, r->status);
-			} else if (!strcmp(f->error, "https")) {
-				https_page(b);
 			} else {
-				show_error(b, "Cannot load the page", f->error);
+				show_error(b, f->url.scheme == BR_HTTPS ? "Secure connection failed" :
+					   "Cannot load the page", f->error);
 			}
 			br_fetch_cancel(f);
 		} else if (b->loading == LOAD_IMAGE && s >= BF_DONE) {

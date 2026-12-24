@@ -4,12 +4,14 @@
  * can be done now and returns, so a slow server never stops the desktop.
  */
 #include "browser/browser.h"
+#include "src/webtls/webtls.h"
 
 #define DNS_RETRY_MS   1500
 #define DNS_MS         6000
 #define CONNECT_MS     10000
 #define IDLE_MS        15000
 #define TOTAL_MS       60000
+#define HANDSHAKE_MS   40000            /* slow CPUs: certificate checks */
 
 static void lock(const struct br_fetch *f)
 {
@@ -25,6 +27,10 @@ static void unlock(const struct br_fetch *f)
 
 static void drop(struct br_fetch *f)
 {
+	if (f->secure) {
+		f->net->secure_close(f->net->ctx);
+		f->secure = false;
+	}
 	if (!f->sock)
 		return;
 	lock(f);
@@ -52,8 +58,8 @@ static void begin(struct br_fetch *f, u64 now)
 	f->error = NULL;
 	f->req_sent = 0;
 	f->req_len = 0;
-	if (f->url.scheme != BR_HTTP) {
-		stop(f, f->url.scheme == BR_HTTPS ? "https" : "not a web address");
+	if (f->url.scheme != BR_HTTP && f->url.scheme != BR_HTTPS) {
+		stop(f, "not a web address");
 		return;
 	}
 	if (!f->net->ns) {
@@ -94,11 +100,35 @@ static void dns_send(struct br_fetch *f, u64 now)
 	f->retry = now + DNS_RETRY_MS;
 }
 
+/* The address is known: hand the connection to the TLS helper. */
+static void connect_secure(struct br_fetch *f, u64 now)
+{
+	const char *why = "this computer has no TLS support";
+	const int n = br_http_request(&f->url, f->req, sizeof(f->req));
+
+	if (n < 0)
+		why = "address too long";
+	else if (f->net->secure_open)
+		why = f->net->secure_open(f->net->ctx, f->ip, f->url.port, f->url.host, f->req);
+	if (why) {
+		stop(f, why);
+		return;
+	}
+	f->secure = true;
+	f->nhead = f->left = f->nmsg = 0;
+	f->state = BF_SECURE;
+	f->deadline = now + HANDSHAKE_MS;
+}
+
 static void connect_to(struct br_fetch *f, u64 now)
 {
 	int rc = -MERR_NOBUFS;
 
 	drop(f);
+	if (f->url.scheme == BR_HTTPS) {
+		connect_secure(f, now);
+		return;
+	}
 	lock(f);
 	f->sock = ns_sock_new(f->net->ns, NS_STREAM);
 	if (f->sock)
@@ -158,9 +188,87 @@ static void redirect(struct br_fetch *f, u64 now)
 		stop(f, "bad redirect");
 		return;
 	}
+	if (f->url.scheme == BR_HTTPS && next.scheme != BR_HTTPS) {
+		stop(f, "the secure page redirected to an unencrypted address, which is refused");
+		return;
+	}
 	drop(f);
 	f->url = next;
 	begin(f, now);
+}
+
+static bool redirected(struct br_fetch *f, u64 now)
+{
+	const int s = f->resp.status;
+
+	/* A redirect needs only its headers. */
+	if ((s != 301 && s != 302 && s != 303 && s != 307 && s != 308) || !f->resp.location[0])
+		return false;
+	redirect(f, now);
+	return true;
+}
+
+/* n bytes of webtls.h frames from the helper. True: this request is over. */
+static bool frames(struct br_fetch *f, const u8 *p, size_t n, u64 now)
+{
+	while (n) {
+		if (f->nhead < sizeof(f->head)) {
+			f->head[f->nhead++] = *p++;
+			n--;
+			if (f->nhead < sizeof(f->head))
+				continue;
+			f->left = (u32)f->head[1] | (u32)f->head[2] << 8;
+			if (f->head[0] == WEBTLS_CLOSED) {
+				br_resp_eof(&f->resp);
+				if (!redirected(f, now))
+					stop(f, f->resp.error);
+				return true;
+			}
+		}
+		const size_t take = MOS_MIN(n, (size_t)f->left);
+
+		if (f->head[0] == WEBTLS_DATA) {
+			br_resp_feed(&f->resp, p, take);
+		} else {
+			for (size_t i = 0; i < take && f->nmsg + 1 < sizeof(f->msg); i++)
+				f->msg[f->nmsg++] = p[i] >= 32 && p[i] < 127 && p[i] != '<' ? (char)p[i] : ' ';
+		}
+		p += take;
+		n -= take;
+		f->left -= (u32)take;
+		if (f->head[0] == WEBTLS_DATA && redirected(f, now))
+			return true;
+		if (f->head[0] == WEBTLS_DATA && f->resp.done) {
+			stop(f, f->resp.error);
+			return true;
+		}
+		if (!f->left) {
+			if (f->head[0] != WEBTLS_DATA) {
+				f->msg[f->nmsg] = '\0';
+				stop(f, f->msg);
+				return true;
+			}
+			f->nhead = 0;
+		}
+	}
+	return false;
+}
+
+static void receive_secure(struct br_fetch *f, u64 now)
+{
+	for (int i = 0; i < 24; i++) {
+		const long n = f->net->secure_read(f->net->ctx, f->in, sizeof(f->in));
+
+		if (n == -MERR_AGAIN)
+			return;
+		if (n <= 0) {
+			stop(f, "the secure connection failed");
+			return;
+		}
+		f->deadline = now + IDLE_MS;
+		if (frames(f, f->in, (size_t)n, now))
+			return;
+	}
 }
 
 static void receive(struct br_fetch *f, u64 now)
@@ -183,11 +291,7 @@ static void receive(struct br_fetch *f, u64 now)
 			return;
 		}
 	}
-	/* A redirect needs only its headers. */
-	if ((f->resp.status == 301 || f->resp.status == 302 || f->resp.status == 303 ||
-	     f->resp.status == 307 || f->resp.status == 308) && f->resp.location[0])
-		redirect(f, now);
-	else if (f->resp.done)
+	if (!redirected(f, now) && f->resp.done)
 		stop(f, f->resp.error);
 }
 
@@ -270,6 +374,11 @@ enum br_fetch_state br_fetch_pump(struct br_fetch *f, u64 now)
 		receive(f, now);
 		if (f->state == BF_RECV && now >= f->deadline)
 			stop(f, "the server stopped answering");
+		break;
+	case BF_SECURE:
+		receive_secure(f, now);
+		if (f->state == BF_SECURE && now >= f->deadline)
+			stop(f, "the server does not answer");
 		break;
 	default:
 		break;
