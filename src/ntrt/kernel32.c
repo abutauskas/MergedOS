@@ -8,7 +8,7 @@
  * files - GetModuleHandle / LoadLibrary hand out a pseudo handle for any
  * module name the runtime stands in for.
  */
-#include "src/ntrt/rt.h"
+#include "src/ntrt/nt.h"
 
 #define CURRENT_PROCESS (~0ull)
 #define STD_INPUT_HANDLE  ((u32)-10)
@@ -35,7 +35,6 @@ struct ntrt_params *rt_params;
 static u8 teb[0x1840] __attribute__((aligned(4096)));
 static u8 peb[0x400] __attribute__((aligned(16)));
 static u8 proc_params[0x400] __attribute__((aligned(16)));
-static void *tls_array[1];
 #define TEB_STACK_BASE   0x08
 #define TEB_STACK_LIMIT  0x10
 #define TEB_SELF         0x30
@@ -312,34 +311,6 @@ void *rt_realloc(void *p, size_t n)
 
 /* ---- start-up ---------------------------------------------------------------- */
 
-typedef API void (*tls_callback)(void *base, u32 reason, void *reserved);
-
-/* Static TLS: the image's template, and its callbacks, as the Windows loader does. */
-static void tls_init(u64 base)
-{
-	u32 lfanew = *(u32 *)(base + 0x3C);
-	u8 *opt = (u8 *)base + lfanew + 24;
-	u32 rva = *(u32 *)(opt + 112 + 9 * 8), size = *(u32 *)(opt + 112 + 9 * 8 + 4);
-	u64 *dir;
-
-	if (*(u32 *)(opt + 108) <= 9 || !rva || size < 40)
-		return;
-	dir = (u64 *)(base + rva);
-	if (dir[1] >= dir[0]) {
-		size_t raw = dir[1] - dir[0], zero = *(u32 *)&dir[4];
-		u8 *blk = rt_alloc(raw + zero + 16);
-
-		if (blk)
-			memcpy(blk, (void *)dir[0], raw);
-		tls_array[0] = blk;
-		FIELD(teb, TEB_TLS_POINTER, void *) = tls_array;
-		if (dir[2])
-			*(u32 *)dir[2] = 0;
-	}
-	for (tls_callback *cb = (tls_callback *)dir[3]; cb && *cb; cb++)
-		(*cb)((void *)base, 1 /* DLL_PROCESS_ATTACH */, NULL);
-}
-
 static void set_ustr(u8 *at, const wchar *s)
 {
 	u16 n = (u16)(rt_wcslen(s) * 2);
@@ -352,7 +323,6 @@ static void set_ustr(u8 *at, const wchar *s)
 void ntrt_start(struct ntrt_params *p) __attribute__((noreturn, used));
 void ntrt_start(struct ntrt_params *p)
 {
-	u32 rc;
 
 	rt_params = p;
 	FIELD(teb, TEB_STACK_BASE, u64) = p->stack_base;
@@ -386,9 +356,15 @@ void ntrt_start(struct ntrt_params *p)
 	set_ustr(proc_params + 0x60, image_path_w);
 	set_ustr(proc_params + 0x70, cmdline_w);
 
-	tls_init(p->image_base);
-	rc = ((API u32 (*)(void *))p->entry)(peb);
-	rt_exit(rc);            /* like RtlUserThreadStart: return value = exit code */
+	/* TEB.StaticUnicodeString over StaticUnicodeBuffer: Wine's ANSI wrappers convert in it. */
+	FIELD(teb, 0x1258 + 2, u16) = 522;
+	FIELD(teb, 0x1258 + 8, u64) = (u64)(teb + 0x268);
+	nt_peb = peb;
+	ldr_init();
+	nt_init_process();
+	nt_set_trace(false);   /* flip to true to log file and registry opens on stderr */
+	nt_sync_init();
+	ldr_process_start();   /* binds imports, runs DllMains, calls the entry point */
 }
 
 /* Bound by the loader to every import nobody implements. */

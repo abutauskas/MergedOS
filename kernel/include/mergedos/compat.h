@@ -15,10 +15,15 @@
 #ifdef MERGEDOS_HOSTED
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #define mos_snprintf snprintf
+#define mos_zalloc(n) calloc(1, (n))
+#define mos_free free
 #else
 #include <mergedos/kernel.h>
 #define mos_snprintf ksnprintf
+#define mos_zalloc kzalloc
+#define mos_free kfree
 #endif
 
 static inline int mos_tolower(int c)
@@ -33,6 +38,16 @@ static inline int mos_strcasecmp(const char *a, const char *b)
 		if (d || !*a)
 			return d;
 	}
+}
+
+static inline int mos_strncasecmp(const char *a, const char *b, size_t n)
+{
+	for (; n; a++, b++, n--) {
+		int d = mos_tolower((u8)*a) - mos_tolower((u8)*b);
+		if (d || !*a)
+			return d;
+	}
+	return 0;
 }
 
 /* Always NUL-terminates (when cap > 0); returns strlen(src). */

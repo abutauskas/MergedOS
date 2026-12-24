@@ -25,7 +25,8 @@ static const struct theme themes[DE_COUNT] = {
 };
 
 static const enum desk_action launchers[DESK_ITEMS] = {
-	DESK_TERMINAL, DESK_FILES, DESK_PACKAGES, DESK_SYSTEM, DESK_HELP, DESK_FENCE, DESK_POWER,
+	DESK_TERMINAL, DESK_FILES, DESK_WEB, DESK_PACKAGES, DESK_SYSTEM, DESK_HELP, DESK_FENCE,
+	DESK_POWER,
 };
 
 u8 desktop_console_attr(enum de_id layout)
@@ -47,7 +48,7 @@ const char *desktop_command(enum desk_action a)
 const char *desktop_action_name(enum desk_action a)
 {
 	static const char *const names[] = { "none", "terminal", "files", "packages", "system",
-					     "help", "power", "fence" };
+					     "help", "power", "fence", "web" };
 
 	return names[a];
 }
@@ -59,6 +60,7 @@ enum desk_kind desktop_launcher_kind(enum desk_action a)
 	case DESK_FILES:    return DESK_WIN_FILES;
 	case DESK_SYSTEM:   return DESK_WIN_SYSTEM;
 	case DESK_FENCE:    return DESK_WIN_FENCE;
+	case DESK_WEB:      return DESK_WIN_BROWSER;
 	default:            return DESK_WIN_NONE;
 	}
 }
@@ -66,7 +68,8 @@ enum desk_kind desktop_launcher_kind(enum desk_action a)
 const char *desktop_kind_name(enum desk_kind k)
 {
 	static const char *const names[DESK_KINDS] = { "terminal", "files", "system", "fence",
-						       "viewer" };
+						       "viewer", "app",
+						       "browser" };
 
 	return k >= 0 && k < DESK_KINDS ? names[k] : "none";
 }
@@ -74,7 +77,8 @@ const char *desktop_kind_name(enum desk_kind k)
 static const char *kind_title(enum desk_kind k)
 {
 	static const char *const titles[DESK_KINDS] = { "Terminal - msh", "Files", "System",
-							"Mergedfence", "Viewer" };
+							"Mergedfence", "Viewer", "Window",
+							"Pocket Web" };
 
 	return titles[k];
 }
@@ -82,7 +86,8 @@ static const char *kind_title(enum desk_kind k)
 static enum desk_action kind_launcher(enum desk_kind k)
 {
 	static const enum desk_action a[DESK_KINDS] = { DESK_TERMINAL, DESK_FILES, DESK_SYSTEM,
-							 DESK_FENCE, DESK_NONE };
+							 DESK_FENCE, DESK_NONE, DESK_NONE,
+							 DESK_WEB };
 
 	return a[k];
 }
@@ -250,6 +255,9 @@ static struct desk_rect default_frame(const struct desktop *d, enum desk_kind ki
 	if (kind == DESK_WIN_TERMINAL) {
 		cw = d->term_w;
 		ch = d->term_h;
+	} else if (kind == DESK_WIN_BROWSER) {  /* most of the screen */
+		cw = d->work.w - 48;
+		ch = d->work.h - 48 - th;
 	} else {
 		cw = chars[kind] * UI_GLYPH_W * d->scale + 2 * pad(d);
 		ch = lines[kind] * line_h(d) + 2 * pad(d);
@@ -471,6 +479,35 @@ bool desktop_minimise(struct desktop *d, int id)
 		retile(d);
 	focus_changed(d, old_top);
 	return true;
+}
+
+bool desktop_set_content(struct desktop *d, int id, int cw, int ch)
+{
+	struct desk_window *w = desktop_window(d, id);
+	struct desk_rect old, nf;
+
+	if (!w || cw <= 0 || ch <= 0)
+		return false;
+	old = w->frame;
+	nf = old;
+	nf.w = MOS_MIN(cw + 2, d->work.w);
+	nf.h = MOS_MIN(ch + themes[d->layout].title_h + 2, d->work.h);
+	nf = clamp_frame(d, nf);
+	w->frame = nf;
+	w->saved = nf;
+	damage(d, desk_rect_union(old, nf));
+	return true;
+}
+
+int desktop_open_app(struct desktop *d, int cw, int ch)
+{
+	const int id = desktop_open(d, DESK_WIN_APP);
+
+	if (id && !desktop_set_content(d, id, cw, ch)) {
+		(void)desktop_close(d, id);
+		return 0;
+	}
+	return id;
 }
 
 bool desktop_close(struct desktop *d, int id)
@@ -888,6 +925,13 @@ static void icon(enum desk_action a, int x, int y, int s)
 		cfill(x + s / 2 - u / 2, y + 5 * u, u, u + u / 2, 0x55606E);
 		cfill(x + 2 * u, y + 6 * u + u / 2, s - 4 * u, u, 0x55606E);
 		break;
+	case DESK_WEB:                          /* a page with lines and a folded corner */
+		cround(x + u, y, s - 2 * u, s, u, 0x2E7D68);
+		cfill(x + 2 * u, y + u, s - 4 * u, s - 2 * u, 0xF4F1E6);
+		cfill(x + 3 * u, y + 2 * u, s - 6 * u, u, 0x0B57A4);
+		cfill(x + 3 * u, y + 4 * u, s - 6 * u, u / 2, 0x55606E);
+		cfill(x + 3 * u, y + 5 * u, s - 6 * u, u / 2, 0x55606E);
+		break;
 	case DESK_HELP:                         /* dotted "i" on a disc */
 		cdisc(x, y, s, 0x148F8F);
 		cfill(x + s / 2 - u / 2, y + 2 * u - u / 2, u, u, 0xFFFFFF);
@@ -1014,6 +1058,21 @@ static void draw_image(const struct desk_image *img, struct desk_rect box)
 	}
 }
 
+void desktop_cfill(int x, int y, int w, int h, u32 rgb)
+{
+	cfill(x, y, w, h, rgb);
+}
+
+void desktop_ctext(int x, int y, const char *s, u32 rgb, int scale)
+{
+	ctext(x, y, s, rgb, scale);
+}
+
+void desktop_cimage(const u8 *rgb, int iw, int ih, struct desk_rect box)
+{
+	draw_image(&(struct desk_image){ rgb, iw, ih }, box);
+}
+
 /* Viewer: tab strip, then text lines or a picture with a caption. */
 static void draw_viewer(struct desktop *d, const struct desk_window *w, const struct desk_host *h)
 {
@@ -1066,6 +1125,17 @@ static void draw_viewer(struct desktop *d, const struct desk_window *w, const st
 	clip = saved;
 }
 
+static const char *window_title(const struct desk_window *w, const struct desk_host *h)
+{
+	const char *t = NULL;
+
+	if (h && (w->kind == DESK_WIN_APP || w->kind == DESK_WIN_BROWSER) && h->title)
+		t = h->title(h->ctx, w->id);
+	if (!t && h && h->line)
+		t = h->line(h->ctx, w->kind, DESK_LINE_TITLE);
+	return t ? t : kind_title(w->kind);
+}
+
 static void draw_window(struct desktop *d, const struct desk_window *w, bool focused,
 			const struct desk_host *h)
 {
@@ -1085,9 +1155,7 @@ static void draw_window(struct desktop *d, const struct desk_window *w, bool foc
 	window_controls(d, w, tbg);
 	saved = clip_push((struct desk_rect){ tx, title.y, title.x + title.w - tx -
 					      (d->layout == DE_TASKBAR ? 80 : 4), title.h });
-	ctext(tx, title.y + (title.h - 14) / 2,
-	      (h && h->line && h->line(h->ctx, w->kind, DESK_LINE_TITLE)) ?
-	      h->line(h->ctx, w->kind, DESK_LINE_TITLE) : kind_title(w->kind),
+	ctext(tx, title.y + (title.h - 14) / 2, window_title(w, h),
 	      focused ? t->title_text : mix(t->title_text, tbg, 1, 2), 2);
 	clip = saved;
 
@@ -1103,6 +1171,18 @@ static void draw_window(struct desktop *d, const struct desk_window *w, bool foc
 		return;
 	}
 
+	/* The client's pixels (or the host's page) cover the whole content area. */
+	if (w->kind == DESK_WIN_APP || w->kind == DESK_WIN_BROWSER) {
+		struct desk_rect area = desk_rect_and(c, clip);
+
+		if (h && h->app_paint && !desk_rect_empty(area)) {
+			saved = clip_push(c);
+			h->app_paint(h->ctx, w->id, c, area);
+			clip = saved;
+		} else
+			cfill(c.x, c.y, c.w, c.h, t->term_bg);
+		return;
+	}
 	cfill(c.x, c.y, c.w, c.h, t->panel);
 	if (w->kind == DESK_WIN_VIEWER) {
 		draw_viewer(d, w, h);

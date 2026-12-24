@@ -34,8 +34,13 @@ void de_session_start(enum de_id id, const struct hw_profile *hw)
 	console_set_region(0, VGA_ROWS - 1);
 	/* With a framebuffer the real graphical shell takes over; the text-mode
 	 * mock-ups below remain for gfx=off. */
-	if (desktop_start(id))
+	if (desktop_start(id)) {
+		if (!strcmp(de_default_browser(hw->ram_mib), "pocketweb"))
+			kprintf("[de] web browser: Pocket Web (the default with %u MiB)\n", hw->ram_mib);
+		else
+			kprintf("[de] web browser: Pocket Web (no full browser is installed)\n");
 		goto report;
+	}
 	ksnprintf(status, sizeof(status), "%u CPU | %u MiB | %s", hw->cpus, hw->ram_mib,
 		  hw_gpu_tier_name(hw->gpu_tier));
 

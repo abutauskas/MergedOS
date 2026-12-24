@@ -50,6 +50,9 @@ struct de_recommendation {
 const struct de_profile *de_profile(enum de_id id);
 void de_recommend(const struct hw_profile *hw, struct de_recommendation *out);
 int  de_lookup(const char *key);        /* de_id, or -1 */
+/* The browser for this much RAM: Pocket Web on small machines ("pocketweb"),
+ * a full browser above ("firefox", not shipped: Pocket Web stands in). */
+const char *de_default_browser(u32 ram_mib);
 
 /* ---- kernel only ------------------------------------------------------------ */
 void de_print_table(const struct hw_profile *hw, const struct de_recommendation *rec);
@@ -62,6 +65,8 @@ int  desktop_selftest(void);
 /* Show a ramdisk file (native path) in the Viewer window; false when the
  * desktop is not running. */
 bool desktop_view(const char *path);
+/* Show an address (NULL: the start page) in the browser window; same rule. */
+bool desktop_browse(const char *address);
 /* Decode a BMP/PNG with the Viewer's buffers (only while the desktop is not
  * running): 0 and the size, or the ft_image_decode() error. */
 int  desktop_view_decode(const u8 *data, size_t len, u32 *w, u32 *h);

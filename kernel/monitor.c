@@ -248,7 +248,7 @@ static int cmd_cat(const char *arg)
 
 static int cmd_ps(void)
 {
-	static struct exec_report hist[TASK_HISTORY_MAX];
+	static struct exec_summary hist[TASK_HISTORY_MAX];
 	u32 n = task_history(hist, TASK_HISTORY_MAX);
 
 	sched_print();
@@ -508,6 +508,29 @@ static int cmd_fence(int argc, char **argv)
 	return -MERR_INVAL;
 }
 
+/*
+ * A Windows program on Wine's stack with its window on the desktop: the guest
+ * launcher starts the compositor and, on first use, creates the Wine prefix
+ * (docs/WINE_STACK.md).
+ */
+static int cmd_wine(int nargs, char **args)
+{
+	static const char *const env[] = { "HOME=/home/user", NULL };
+	const char *argv[MAX_ARGS + 1] = { "winegui" };
+	struct exec_report rep = { 0 };
+	int rc;
+
+	for (int i = 1; i < nargs && i < MAX_ARGS; i++)
+		argv[i] = args[i];
+	task_set_tick_limit(0);         /* wineserver and friends must not hit the CPU budget */
+	rc = task_exec_argv("/bin/winegui.linux", argv, env, &rep);
+	if (rc) {
+		kprintf("msh: wine: %s\n", load_error(rc));
+		return rc;
+	}
+	return rep.exit_code;
+}
+
 int monitor_exec(const char *line)
 {
 	char buf[LINE_MAX_LEN];
@@ -566,6 +589,13 @@ int monitor_exec(const char *line)
 		return cmd_which(argv[1]);
 	case MSH_RUN:
 		return argv[1] ? cmd_run(argv[1]) : -MERR_INVAL;
+	case MSH_WINE:
+		return cmd_wine(argc, argv);
+	case MSH_BROWSER:
+		if (desktop_browse(argv[1]))
+			return 0;
+		kprintf("browser: the desktop is not running\n");
+		return -MERR_NOSYS;
 	case MSH_OPEN:
 		return cmd_open(argv[1]);
 	case MSH_FILE:

@@ -21,10 +21,13 @@ enum desk_action {
 	DESK_NONE = 0,
 	DESK_TERMINAL, DESK_FILES, DESK_PACKAGES, DESK_SYSTEM, DESK_HELP, DESK_POWER,
 	DESK_FENCE,                     /* Mergedfence status */
+	DESK_WEB,                       /* Pocket Web, the browser */
 };
 
 enum desk_kind { DESK_WIN_TERMINAL, DESK_WIN_FILES, DESK_WIN_SYSTEM, DESK_WIN_FENCE,
 		 DESK_WIN_VIEWER,              /* file viewer: tab strip + text or image */
+		 DESK_WIN_APP,                 /* client pixels (host app_paint): /dev/mwm */
+		 DESK_WIN_BROWSER,             /* drawn by the host, also through app_paint */
 		 DESK_KINDS, DESK_WIN_NONE = -1 };
 enum desk_state { DESK_NORMAL, DESK_MINIMISED, DESK_MAXIMISED };
 enum desk_part {
@@ -41,7 +44,7 @@ struct desk_rect {
 	int x, y, w, h;
 };
 
-#define DESK_ITEMS       7
+#define DESK_ITEMS       8
 #define DESK_MAX_WINDOWS 6
 #define DESK_DAMAGE_MAX  4
 #define DESK_LINE_BUTTON (-1)       /* line(): label of the window's button */
@@ -109,6 +112,9 @@ struct desk_host {
 	struct desk_rect (*term_paint)(void *ctx, struct desk_rect clip);
 	const char *(*tab)(void *ctx, int i, bool *active);
 	bool (*image)(void *ctx, struct desk_image *img);
+	/* DESK_WIN_APP: title of window `win`, and its pixels inside `content` (clip: only draw there). */
+	const char *(*title)(void *ctx, int win);
+	void (*app_paint)(void *ctx, int win, struct desk_rect content, struct desk_rect clip);
 };
 
 struct desk_hit {
@@ -126,6 +132,9 @@ void desktop_layout(struct desktop *d, enum de_id layout, int sw, int sh, int te
 /* New window on top; returns its id, or 0 when all slots are taken (or a
  * second terminal is asked for). */
 int  desktop_open(struct desktop *d, enum desk_kind kind);
+/* DESK_WIN_APP window whose content area is cw x ch (clamped to the work area); 0 if full. */
+int  desktop_open_app(struct desktop *d, int cw, int ch);
+bool desktop_set_content(struct desktop *d, int id, int cw, int ch);
 /* Launcher semantics: focus (and restore) the first window of that kind,
  * opening one if there is none. *opened tells which happened. */
 int  desktop_launch(struct desktop *d, enum desk_kind kind, bool *opened);
@@ -173,6 +182,11 @@ const char *desktop_command(enum desk_action a);
 const char *desktop_action_name(enum desk_action a);
 /* VGA attribute (fg | bg << 4) the terminal uses in this layout. */
 u8 desktop_console_attr(enum de_id layout);
+
+/* Clipped drawing for app_paint (the clip is the area it was given). */
+void desktop_cfill(int x, int y, int w, int h, u32 rgb);
+void desktop_ctext(int x, int y, const char *s, u32 rgb, int scale);
+void desktop_cimage(const u8 *rgb, int iw, int ih, struct desk_rect box);
 
 /* rect helpers */
 bool desk_rect_empty(struct desk_rect r);
