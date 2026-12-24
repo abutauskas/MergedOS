@@ -62,8 +62,11 @@ Still open:
 
 Done: Pocket Web, a one-tab HTML browser with its own engine, the default for
 64 MiB machines (see [BROWSER.md](BROWSER.md)).
+Done: https, with TLS from Mbed TLS in a ring-3 helper, certificate
+verification always on, a seeded kernel random generator and the CMOS clock.
 
-Open: TLS (to be a ported, reviewed library, never our own cryptography),
+Open: certificate revocation and HSTS, TLS session resumption, the OS clock
+for programs (`clock_gettime` still counts from boot),
 style sheets, forms, GIF/JPEG, a mouse wheel; a full browser for larger
 machines.
 

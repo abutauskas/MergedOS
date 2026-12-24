@@ -595,9 +595,10 @@ $(BUILD)/host/run_tests: $(TEST_C) $(SHARED_C) $(UI_C) $(wildcard tests/*.h) $(B
 .PHONY: test test-host test-boot test-disk test-e2e test-browser
 test: test-host test-boot test-disk test-e2e test-browser
 
-# Pocket Web in a 64 MiB machine against an HTTP server on the host (docs/BROWSER.md).
-test-browser: $(KERNEL_ELF32)
-	QEMU=$(QEMU) $(PYTHON) tools/browser-test.py $(KERNEL_ELF32) $(BROWSER_SHOT)
+# Pocket Web in a 64 MiB machine against HTTP(S) servers on the host (docs/BROWSER.md).
+test-browser: $(KERNEL_ELF32) $(TLS_BIN) $(TLS_CA) $(USER_TAR)
+	QEMU=$(QEMU) $(PYTHON) tools/browser-test.py $(KERNEL_ELF32) $(USER_TAR) \
+		$(or $(BROWSER_SHOT),$(BUILD)/browser.png) $(HTTPS_SHOT)
 
 test-host: $(BUILD)/host/run_tests $(BUILD)/fixtures/.stamp $(DARWIN_BINS)
 	$(BUILD)/host/run_tests
