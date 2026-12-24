@@ -193,6 +193,9 @@ static long lx_readlinkat(struct abi_ctx *ctx, const struct abi_call *c)
 
 static long lx_getrandom(struct abi_ctx *ctx, const struct abi_call *c)
 {
+	/* GRND_RANDOM | GRND_NONBLOCK: "a key, or say that you cannot". */
+	if ((c->arg[2] & 3) == 3 && !msys_entropy_ok())
+		return -MERR_AGAIN;
 	return msys_getrandom(ctx->task, c->arg[0], c->arg[1]);
 }
 

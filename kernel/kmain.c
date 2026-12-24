@@ -17,6 +17,7 @@
  *   selftest_install  with selftest: install onto IDE disk 0 without asking (test rigs only)
  */
 #include "kernel/net/netdrv.h"
+#include <mergedos/entropy.h>
 #include <mergedos/kernel.h>
 #include <mergedos/compat.h>
 #include <mergedos/boot.h>
@@ -415,6 +416,7 @@ void kmain(u32 mb_magic, u32 mb_info)
 	irq_enable();                   /* timer ticks and preemption from here on */
 	initrd_init();
 	vfs_init();
+	entropy_init();                 /* before any program starts */
 
 	if (boot_cmdline_get("winetest", NULL, 0)) {    /* development: only Wine, then power off */
 		int bad = lxtest_boot_check();

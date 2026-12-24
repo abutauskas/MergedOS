@@ -66,6 +66,7 @@ SHARED_C := \
 	pkg_translate/translate.c \
 	pkg_translate/merged.c \
 	installer/sha256.c \
+	installer/drbg.c \
 	mergedfence/fence.c \
 	src/msh/cmdmap.c \
 	src/msh/pathmap.c \
@@ -97,6 +98,8 @@ KERNEL_C := \
 	kernel/setup.c \
 	kernel/deskrun.c \
 	kernel/deskweb.c \
+	kernel/entropy.c \
+	kernel/rtc.c \
 	kernel/ata.c \
 	kernel/ahci.c \
 	kernel/net/netdev.c \
@@ -574,7 +577,7 @@ test-e2e: $(KERNEL_ELF32)
 # ---- running -----------------------------------------------------------------
 
 QEMU_FLAGS := -m $(QEMU_MEM) -no-reboot \
-	-device isa-debug-exit,iobase=0xf4,iosize=0x04
+	-device isa-debug-exit,iobase=0xf4,iosize=0x04 -device virtio-rng-pci
 
 .PHONY: run run-serial
 MODULE_INITRD = -initrd $(SYSROOT),$(USER_TAR)

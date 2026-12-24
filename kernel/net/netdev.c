@@ -9,6 +9,7 @@
  * every pass; system calls already run with interrupts off.
  */
 #include <mergedos/compat.h>
+#include <mergedos/entropy.h>
 #include <mergedos/io.h>
 #include <mergedos/mm.h>
 #include <mergedos/sched.h>
@@ -209,6 +210,7 @@ void net_shutdown(void)
 void net_init(void)
 {
 	ns_init(&net_stack, NULL);
+	entropy_bytes(&net_stack.seed, sizeof(net_stack.seed));   /* ports, ISNs, DNS ids */
 	net_stack.wake = net_wake;
 	net_stack.configured = net_configured;
 	nic_kind = virtio_net_present() ? 1 : e1000_present() ? 2 : 0;

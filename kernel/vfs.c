@@ -1166,6 +1166,45 @@ long msys_pipe(struct task *t, int fds[2], u32 flags)
 	return 0;
 }
 
+/* A pipe whose read end the kernel keeps (the browser's helper writes the other). */
+int vfs_kernel_pipe(struct file **rd, struct file **wr)
+{
+	struct pipe *p = kzalloc(sizeof(*p));
+	struct file *r = file_new(F_PIPE, 0), *w = file_new(F_PIPE, VFS_O_WRONLY);
+
+	if (!p || !r || !w) {
+		kfree(r);
+		kfree(w);
+		kfree(p);
+		return -MERR_NOMEM;
+	}
+	r->pipe = w->pipe = p;
+	w->pipe_write = true;
+	p->readers = p->writers = 1;
+	*rd = r;
+	*wr = w;
+	return 0;
+}
+
+/* Never blocks: bytes read, 0 at end of file, -MERR_AGAIN. Interrupts off. */
+long vfs_kernel_read(struct file *f, void *buf, size_t len)
+{
+	struct pipe *p = f->pipe;
+	u32 n, first;
+
+	if (!p->count)
+		return p->writers ? -MERR_AGAIN : 0;
+	n = (u32)MOS_MIN(len, (size_t)p->count);
+	first = MOS_MIN(n, PIPE_SIZE - p->rpos);
+	memcpy(buf, p->buf + p->rpos, first);
+	memcpy((u8 *)buf + first, p->buf, n - first);
+	p->rpos = (p->rpos + n) % PIPE_SIZE;
+	p->count -= n;
+	thread_wake(p, 0, SCHED_MAX_THREADS);
+	poll_wake();
+	return n;
+}
+
 static long pipe_read(struct task *t, struct file *f, u64 ubuf, u64 len)
 {
 	struct pipe *p = f->pipe;

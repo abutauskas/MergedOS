@@ -5,6 +5,7 @@
  * process's virtual memory: reserved ranges backed by zeroed pages on first
  * touch. Files live in vfs.c, processes and signals in proc.c.
  */
+#include <mergedos/entropy.h>
 #include <mergedos/kernel.h>
 #include <mergedos/cpu.h>
 #include <mergedos/io.h>
@@ -134,31 +135,28 @@ long msys_get_fs_base(struct task *t, u64 uaddr)
 	return uaccess_copy_out(t, uaddr, &base, sizeof(base));
 }
 
-/* getrandom: a non-cryptographic PRNG (rdtsc-seeded xorshift), enough for a
- * C library's stack canary and ld.so's pointer guard. */
+/* getrandom: the kernel's HMAC_DRBG (kernel/entropy.c). */
 long msys_getrandom(struct task *t, u64 ubuf, u64 len)
 {
 	u8 buf[256];
 	u64 done = 0;
-	static u64 s = 0x9E3779B97F4A7C15ULL;
 
 	if (len > (1u << 20))
 		len = 1u << 20;
 	while (done < len) {
-		u64 n = MOS_MIN(len - done, sizeof(buf)), i;
-		u32 lo, hi;
+		const u64 n = MOS_MIN(len - done, sizeof(buf));
 
-		__asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-		s ^= ((u64)hi << 32) | lo | 1;
-		for (i = 0; i < n; i++) {
-			s ^= s << 13; s ^= s >> 7; s ^= s << 17;
-			buf[i] = (u8)(s >> 24);
-		}
+		entropy_bytes(buf, (size_t)n);
 		if (uaccess_copy_out(t, ubuf + done, buf, (size_t)n))
 			return done ? (long)done : -MERR_FAULT;
 		done += n;
 	}
 	return (long)len;
+}
+
+bool msys_entropy_ok(void)
+{
+	return entropy_trusted();
 }
 
 u64 msys_clock_ns(void)

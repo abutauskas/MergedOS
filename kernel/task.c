@@ -12,6 +12,7 @@
 #include <mergedos/compat.h>
 #include <mergedos/console.h>
 #include <mergedos/cpu.h>
+#include <mergedos/entropy.h>
 #include <mergedos/io.h>
 #include <mergedos/mm.h>
 #include <mergedos/sched.h>
@@ -270,24 +271,12 @@ static int build_stack(struct task *t, const struct exec_plan *plan, const struc
 		const u64 execfn_va = ALIGN_DOWN(USER_STACK_TOP - execfn_len, 16);
 		const u64 str_va = ALIGN_DOWN(execfn_va - args->len - sizeof(rnd), 16);
 		const u64 rnd_va = str_va + args->len;
-		u64 seed = ((u64)t->pid << 32) ^ time_ticks(), s = str_va;
+		u64 s = str_va;
 		u32 n = 0, words;
 		int rc;
 
-		/* Seed for the C library's stack protector. Cycle counter mixed with a
-		 * xorshift: unpredictable enough for a canary, not a key source. */
-		{
-			u32 lo, hi;
-
-			__asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-			seed ^= ((u64)hi << 32) | lo;
-		}
-		for (int i = 0; i < 16; i++) {
-			seed ^= seed << 13;
-			seed ^= seed >> 7;
-			seed ^= seed << 17;
-			rnd[i] = (u8)seed;
-		}
+		/* AT_RANDOM: the C library's stack protector and pointer guard. */
+		entropy_bytes(rnd, sizeof(rnd));
 		if (dyld)
 			vec[n++] = dyn->mach_header;
 		vec[n++] = args->argc;
@@ -647,6 +636,59 @@ int task_exec_argv(const char *path, const char *const argv[], const char *const
 		rc = exec_run(path, img, len, args, rep);
 	}
 	kfree(args);
+	return rc;
+}
+
+/*
+ * Start a program that nobody waits for, with `out` (a reference it takes,
+ * even on failure) as its standard output. Returns the pid or -MERR_*. The
+ * caller has interrupts off.
+ */
+int task_spawn(const char *path, const char *const argv[], struct file *out)
+{
+	static const char *const env[] = { NULL };
+	struct exec_args *args = kzalloc(sizeof(*args));
+	struct user_start start;
+	struct trap_frame tf;
+	struct thread *th;
+	struct file *con = NULL;
+	struct task *t = NULL;
+	const u8 *img;
+	size_t len;
+	int rc = args ? vfs_image(path, &img, &len) : -MERR_NOMEM;
+
+	if (!rc && !(t = task_new(path)))
+		rc = -MERR_NOMEM;
+	if (!rc) {
+		exec_args_build(args, path, argv, env);
+		rc = task_load_image(t, img, len, args, &start);
+	}
+	if (!rc && !(con = console_file()))
+		rc = -MERR_NOMEM;
+	kfree(args);
+	if (rc)
+		goto fail;
+	t->fd[0] = con;
+	t->fd[1] = out;
+	t->fd[2] = file_get(con);
+	out = NULL;
+	t->pgid = t->pid;
+	t->autoreap = true;
+	trap_frame_from_start(&tf, &start);
+	th = thread_create_user(t, &tf, NULL);
+	if (!th) {
+		rc = -MERR_NOMEM;
+		goto fail;
+	}
+	th->tid = t->pid;
+	th->gs_base = t->gs_base;
+	t->nthreads = 1;
+	return t->pid;
+fail:
+	if (out)
+		file_put(out);
+	if (t)
+		task_free(t);
 	return rc;
 }
 

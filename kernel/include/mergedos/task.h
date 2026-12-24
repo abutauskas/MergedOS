@@ -136,6 +136,7 @@ int wine_boot_check(void);               /* Wine's loader, wineserver, cmd.exe (
 int task_exec_argv(const char *path, const char *const argv[], const char *const envp[],
 		   struct exec_report *rep);
 
+int task_spawn(const char *path, const char *const argv[], struct file *out);
 struct task *task_current(void);
 struct task *task_new(const char *name);        /* on the process list, no memory yet */
 void task_free(struct task *t);                 /* descriptors, memory, the struct */

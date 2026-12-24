@@ -59,6 +59,7 @@ WEAK long msys_munmap(struct task *t, u64 a, u64 n) NOSYS
 WEAK long msys_pread(struct task *t, int fd, u64 b, u64 n, u64 o) NOSYS
 WEAK long msys_readlink(struct task *t, u64 p, u64 b, u64 n) NOSYS
 WEAK long msys_getrandom(struct task *t, u64 b, u64 n) NOSYS
+WEAK bool msys_entropy_ok(void) { return false; }
 WEAK long msys_set_fs_base(struct task *t, u64 b) NOSYS
 WEAK long msys_get_fs_base(struct task *t, u64 a) NOSYS
 WEAK long msys_set_gs_base(struct task *t, u64 b) NOSYS

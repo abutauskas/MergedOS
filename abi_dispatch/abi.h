@@ -166,6 +166,7 @@ long msys_pread(struct task *t, int fd, u64 ubuf, u64 len, u64 offset);
 /* readlink: only "/proc/self/exe" is resolved (to the running program's path). */
 long msys_readlink(struct task *t, u64 upath, u64 ubuf, u64 bufsize);
 long msys_getrandom(struct task *t, u64 ubuf, u64 len);
+bool msys_entropy_ok(void);             /* the generator has a hardware seed */
 
 /* Memory and time. */
 long msys_brk(struct task *t, u64 addr);                /* returns the (new) break */

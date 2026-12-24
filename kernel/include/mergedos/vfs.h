@@ -101,6 +101,8 @@ int  vfs_write_file(const char *path, const void *data, size_t len);   /* etc/re
 struct file *file_get(struct file *f);          /* +1 reference */
 void file_put(struct file *f);                  /* -1, releases on the last */
 struct file *console_file(void);                /* a new reference */
+int  vfs_kernel_pipe(struct file **rd, struct file **wr);
+long vfs_kernel_read(struct file *f, void *buf, size_t len);  /* a pipe; never blocks */
 struct file *file_new_ops(const struct fops *ops, void *priv, u32 flags);
 struct file *fd_file(struct task *t, int fd);   /* NULL if not open */
 int  fd_install(struct task *t, struct file *f, int min, bool cloexec);  /* takes the ref */
